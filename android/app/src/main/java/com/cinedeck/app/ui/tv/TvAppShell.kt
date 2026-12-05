@@ -147,6 +147,7 @@ fun TvAppShell(
     var libraryPage by remember { mutableIntStateOf(1) }
     var hasMoreLibrary by remember { mutableStateOf(true) }
     var isLoadingMore by remember { mutableStateOf(false) }
+    var libraryLoadJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var historyMovies by remember { mutableStateOf<List<UiMovie>>(emptyList()) }
     var favoriteMovies by remember { mutableStateOf<List<UiMovie>>(emptyList()) }
     var hwDecode by remember { mutableStateOf(repo.hwDecode) }
@@ -266,23 +267,63 @@ fun TvAppShell(
     }
 
     fun reloadAllData() {
+        selectedGroup = "全部"
+        selectedSubCategory = null
+        libraryPage = 1
+
+        // 1) 豆瓣热门榜独立并发出发（~0.4s 极速出首页海报）
         scope.launch {
-            val rawFeed = repo.loadHomeFeed(pages = 2)
+            if (homeBoard != "站内最新") {
+                val doubanHot = repo.loadDoubanHot(homeBoard)
+                if (doubanHot.isNotEmpty()) {
+                    movies = doubanHot
+                    PosterImageLoader.prefetch(context, doubanHot.map { it.posterUrl }, maxCount = 18)
+                    onHomeReady()
+                }
+            }
+        }
+
+        // 2) 片库首屏仅先拉第 1 页（速度直接减半），到位立刻填充片库
+        scope.launch {
+            val rawFeed = repo.loadHomeFeed(pages = 1)
             val filtered = rawFeed.filter { groupForCategoryName(it.category) != "体育" }
             siteLatestMovies = filtered
-            libraryMovies = filtered
-            libraryPage = 2
-            selectedGroup = "全部"
-            selectedSubCategory = null
-
-            val doubanHot = if (homeBoard != "站内最新") repo.loadDoubanHot(homeBoard) else emptyList()
-            movies = if (doubanHot.isNotEmpty()) doubanHot else filtered
-            PosterImageLoader.prefetch(context, movies.map { it.posterUrl }, maxCount = 24)
+            if (selectedGroup == "全部" && selectedSubCategory == null) {
+                libraryMovies = filtered
+                libraryPage = 1
+            }
+            if (movies.isEmpty() || homeBoard == "站内最新") {
+                movies = filtered
+                PosterImageLoader.prefetch(context, filtered.map { it.posterUrl }, maxCount = 18)
+            }
             onHomeReady()
+        }
 
-            categories = repo.loadCategories()
+        // 3) 分类列表并发出发，一回来立刻后台预热「电影 / 剧集 / 综艺 / 动漫」
+        scope.launch {
+            val loadedCats = repo.loadCategories()
+            categories = loadedCats
+            val cats = loadedCats.filter { it.id != null }
+            val warmGroups = listOf("电影", "剧集", "综艺", "动漫", "纪录片", "短剧")
+            for (g in warmGroups) {
+                val subIds = cats.filter { c ->
+                    val n = c.name.trim()
+                    groupForCategoryName(n) == g &&
+                        n !in setOf("电影", "电影片", "连续剧", "电视剧", "剧集", "综艺", "综艺片", "动漫", "动漫片")
+                }.mapNotNull { it.id }
+                if (subIds.isNotEmpty()) {
+                    runCatching { repo.loadMultiCategoryPage(subIds, 1) }
+                    delay(200)
+                }
+            }
+        }
+
+        // 4) 本地历史/收藏与直播源独立并发，绝不阻塞片库
+        scope.launch {
             historyMovies = repo.loadWatchHistory()
             favoriteMovies = repo.loadFavorites()
+        }
+        scope.launch {
             iptvChannels = IptvRepository.loadChannels(repo.iptvM3uUrl, iptvPresetId)
         }
     }
@@ -481,16 +522,26 @@ fun TvAppShell(
                         selectedGroup = group
                         selectedSubCategory = null
                         activeGroupSubIds = subIds
-                        scope.launch {
+                        libraryLoadJob?.cancel()
+                        // 先用已有站内最新做 0ms 瞬时预填充，消除切分类卡顿感
+                        val instantPreview = if (group == "全部") {
+                            siteLatestMovies
+                        } else {
+                            siteLatestMovies.filter { groupForCategoryName(it.category) == group }
+                        }
+                        if (instantPreview.isNotEmpty()) libraryMovies = instantPreview
+                        libraryLoadJob = scope.launch {
                             isLoadingMore = true
                             libraryPage = 1
                             hasMoreLibrary = true
                             val first = if (group == "全部") {
-                                repo.loadCategoryPage(null, 1).filter { groupForCategoryName(it.category) != "体育" }
+                                siteLatestMovies.ifEmpty {
+                                    repo.loadCategoryPage(null, 1).filter { groupForCategoryName(it.category) != "体育" }
+                                }
                             } else {
                                 repo.loadMultiCategoryPage(subIds, 1)
                             }
-                            libraryMovies = first
+                            if (first.isNotEmpty()) libraryMovies = first
                             hasMoreLibrary = first.isNotEmpty()
                             isLoadingMore = false
                         }
@@ -498,7 +549,8 @@ fun TvAppShell(
                     onSelectSubCategory = { sub ->
                         if (sub?.id != selectedSubCategory?.id) {
                             selectedSubCategory = sub
-                            scope.launch {
+                            libraryLoadJob?.cancel()
+                            libraryLoadJob = scope.launch {
                                 isLoadingMore = true
                                 libraryPage = 1
                                 hasMoreLibrary = true
@@ -1107,6 +1159,14 @@ private fun TvLibraryContent(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (isLoadingMore) {
+                    Text(
+                        text = "加载中...",
+                        color = Color(0xFF7DD3FC),
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
                 if (!showFilterRows) {
                     val activeFilterHint = buildList {
                         if (selectedYear != "全部年份") add(selectedYear)

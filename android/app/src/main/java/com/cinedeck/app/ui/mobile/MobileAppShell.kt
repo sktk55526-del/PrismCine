@@ -138,25 +138,54 @@ fun MobileAppShell(
     var adFilterEnabled by remember { mutableStateOf(repo.adFilterEnabled) }
 
     fun reloadAllData() {
+        selectedGroup = "全部"
+        selectedSubCategory = null
+        selectedYear = "全部年份"
+        libraryPage = 1
+
         scope.launch {
-            val rawFeed = repo.loadHomeFeed(pages = 2).filter { mobileGroupForCategory(it.category) != "体育" }
+            if (homeBoard != "站内最新") {
+                val douban = repo.loadDoubanHot(homeBoard)
+                if (douban.isNotEmpty()) {
+                    homeMovies = douban
+                    PosterImageLoader.prefetch(context, douban.map { it.posterUrl }, maxCount = 15)
+                    onHomeReady()
+                }
+            }
+        }
+        scope.launch {
+            val rawFeed = repo.loadHomeFeed(pages = 1).filter { mobileGroupForCategory(it.category) != "体育" }
             siteLatestMovies = rawFeed
-            libraryMovies = rawFeed
-            libraryPage = 2
-            selectedGroup = "全部"
-            selectedSubCategory = null
-            selectedYear = "全部年份"
-
-            val douban = if (homeBoard != "站内最新") repo.loadDoubanHot(homeBoard) else emptyList()
-            homeMovies = if (douban.isNotEmpty()) douban else rawFeed
-            PosterImageLoader.prefetch(context, homeMovies.map { it.posterUrl }, maxCount = 18)
+            if (selectedGroup == "全部" && selectedSubCategory == null) {
+                libraryMovies = rawFeed
+                libraryPage = 1
+            }
+            if (homeMovies.isEmpty() || homeBoard == "站内最新") {
+                homeMovies = rawFeed
+                PosterImageLoader.prefetch(context, rawFeed.map { it.posterUrl }, maxCount = 15)
+            }
             onHomeReady()
-
-            categories = repo.loadCategories()
+        }
+        scope.launch {
+            val loadedCats = repo.loadCategories()
+            categories = loadedCats
+            val cats = loadedCats.filter { it.id != null }
+            for (g in listOf("电影", "剧集", "综艺", "动漫", "纪录片", "短剧")) {
+                val subIds = cats.filter { c ->
+                    mobileGroupForCategory(c.name) == g && !isMobileParentPlaceholder(c.name)
+                }.mapNotNull { it.id }
+                if (subIds.isNotEmpty()) {
+                    runCatching { repo.loadMultiCategoryPage(subIds, 1) }
+                }
+            }
+        }
+        scope.launch {
             historyMovies = repo.loadWatchHistory()
             favoriteMovies = repo.loadFavorites()
             sites = repo.getConfiguredSites()
             activeSiteKey = repo.activeSiteKey ?: sites.firstOrNull()?.key
+        }
+        scope.launch {
             iptvChannels = IptvRepository.loadChannels(repo.iptvM3uUrl, iptvPresetId)
         }
     }

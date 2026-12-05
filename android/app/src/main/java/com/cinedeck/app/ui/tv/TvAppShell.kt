@@ -143,6 +143,9 @@ fun TvAppShell(
     // null 表示当前大类下的“全部”（展示该大类所有子分类汇总）；非 null 表示选了第二排具体子分类
     var selectedSubCategory by remember { mutableStateOf<UiCategory?>(null) }
     var activeGroupSubIds by remember { mutableStateOf<List<String>>(emptyList()) }
+    var configuredSites by remember { mutableStateOf(repo.getConfiguredSites()) }
+    var activeSiteKey by remember { mutableStateOf(repo.activeSiteKey ?: configuredSites.firstOrNull()?.key) }
+    var showQuickSitePicker by remember { mutableStateOf(false) }
     var libraryMovies by remember { mutableStateOf<List<UiMovie>>(emptyList()) }
     var libraryPage by remember { mutableIntStateOf(1) }
     var hasMoreLibrary by remember { mutableStateOf(true) }
@@ -327,6 +330,8 @@ fun TvAppShell(
         scope.launch {
             historyMovies = repo.loadWatchHistory()
             favoriteMovies = repo.loadFavorites()
+            configuredSites = repo.getConfiguredSites()
+            activeSiteKey = repo.activeSiteKey ?: configuredSites.firstOrNull()?.key
         }
         scope.launch {
             iptvChannels = IptvRepository.loadChannels(repo.iptvM3uUrl, iptvPresetId)
@@ -356,6 +361,8 @@ fun TvAppShell(
         if (activeTab == TvTab.History) {
             historyMovies = repo.loadWatchHistory()
             favoriteMovies = repo.loadFavorites()
+            configuredSites = repo.getConfiguredSites()
+            activeSiteKey = repo.activeSiteKey ?: configuredSites.firstOrNull()?.key
         }
     }
 
@@ -385,22 +392,53 @@ fun TvAppShell(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // 左侧品牌胶囊
+            // 左侧品牌胶囊 + 片库快捷换源胶囊（位于品牌与主导航之间的空位）
             Row(
-                modifier = Modifier
-                    .height(44.dp)
-                    .tvFocusClickable(shape = CircleShape) { navState.navigateTo(TvTab.Home) }
-                    .liquidGlassPill(false)
-                    .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                androidx.compose.foundation.Image(
-                    painter = androidx.compose.ui.res.painterResource(com.cinedeck.app.R.drawable.ic_prism_mark),
-                    contentDescription = null,
-                    modifier = Modifier.size(22.dp)
-                )
-                Text("PrismCine", color = CineDeckColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Row(
+                    modifier = Modifier
+                        .height(44.dp)
+                        .tvFocusClickable(shape = CircleShape) { navState.navigateTo(TvTab.Home) }
+                        .liquidGlassPill(false)
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    androidx.compose.foundation.Image(
+                        painter = androidx.compose.ui.res.painterResource(com.cinedeck.app.R.drawable.ic_prism_mark),
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text("PrismCine", color = CineDeckColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                }
+
+                if (activeTab == TvTab.Library) {
+                    val activeSiteName = remember(configuredSites, activeSiteKey) {
+                        configuredSites.find { it.key == activeSiteKey }?.name
+                            ?: configuredSites.firstOrNull()?.name
+                            ?: "换源"
+                    }
+                    Row(
+                        modifier = Modifier
+                            .height(44.dp)
+                            .tvFocusClickable(shape = CircleShape) { showQuickSitePicker = true }
+                            .liquidGlassPill(false)
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "⇄ $activeSiteName",
+                            color = Color(0xFF7DD3FC),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
 
             // 中间主导航胶囊（整合搜索）
@@ -523,6 +561,14 @@ fun TvAppShell(
                     selectedSubCategory = selectedSubCategory,
                     movies = libraryMovies,
                     isLoadingMore = isLoadingMore,
+                    sites = configuredSites,
+                    activeSiteKey = activeSiteKey,
+                    onSwitchSite = { key ->
+                        activeSiteKey = key
+                        repo.selectActiveSite(key)
+                        libraryLoadJob?.cancel()
+                        reloadAllData()
+                    },
                     onSelectGroup = { group, subIds ->
                         selectedGroup = group
                         selectedSubCategory = null
@@ -741,6 +787,80 @@ fun TvAppShell(
                     onExpandQr = { expandedQrUrl = it },
                     onRefreshFeed = { reloadAllData() }
                 )
+            }
+        }
+
+        // 片库顶部快捷换源弹窗
+        if (showQuickSitePicker) {
+            androidx.compose.ui.window.Dialog(onDismissRequest = { showQuickSitePicker = false }) {
+                Column(
+                    modifier = Modifier
+                        .width(560.dp)
+                        .heightIn(max = 420.dp)
+                        .liquidGlassSurface(RoundedCornerShape(26.dp), elevated = true)
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "快捷切换片源站（共 ${configuredSites.size} 个）",
+                            color = CineDeckColors.TextPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Box(
+                            modifier = Modifier
+                                .tvFocusClickable(shape = CircleShape) { showQuickSitePicker = false }
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text("关闭", color = CineDeckColors.TextSecondary, fontSize = 12.sp)
+                        }
+                    }
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(3),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(4.dp),
+                        modifier = Modifier.weight(1f, fill = false)
+                    ) {
+                        items(configuredSites) { site ->
+                            val selected = site.key == activeSiteKey
+                            Row(
+                                modifier = Modifier
+                                    .height(38.dp)
+                                    .tvFocusClickable(shape = CircleShape, focusScale = 1.04f) {
+                                        showQuickSitePicker = false
+                                        activeSiteKey = site.key
+                                        repo.selectActiveSite(site.key)
+                                        libraryLoadJob?.cancel()
+                                        reloadAllData()
+                                    }
+                                    .liquidGlassPill(selected = selected)
+                                    .padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(if (site.healthy) CineDeckColors.StatusHealthy else CineDeckColors.StatusError)
+                                )
+                                Text(
+                                    site.name,
+                                    color = if (selected) CineDeckColors.DeepNight else CineDeckColors.TextPrimary,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -1106,6 +1226,9 @@ private fun TvLibraryContent(
     selectedSubCategory: UiCategory?,
     movies: List<UiMovie>,
     isLoadingMore: Boolean,
+    sites: List<com.cinedeck.app.bridge.UiSiteStatus> = emptyList(),
+    activeSiteKey: String? = null,
+    onSwitchSite: (String) -> Unit = {},
     onSelectGroup: (String, List<String>) -> Unit,
     onSelectSubCategory: (UiCategory?) -> Unit,
     onReachBottom: () -> Unit,

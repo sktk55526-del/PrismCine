@@ -298,6 +298,13 @@ fun MobileAppShell(
                             selectedYear = selectedYear,
                             movies = filteredLibrary,
                             isLoadingMore = isLoadingMore,
+                            sites = sites,
+                            activeSiteKey = activeSiteKey,
+                            onSwitchSite = { key ->
+                                activeSiteKey = key
+                                repo.selectActiveSite(key)
+                                reloadAllData()
+                            },
                             onSelectGroup = { grp ->
                                 selectedGroup = grp
                                 selectedSubCategory = null
@@ -682,6 +689,9 @@ private fun MobileLibraryContent(
     selectedYear: String,
     movies: List<UiMovie>,
     isLoadingMore: Boolean,
+    sites: List<UiSiteStatus> = emptyList(),
+    activeSiteKey: String? = null,
+    onSwitchSite: (String) -> Unit = {},
     onSelectGroup: (String) -> Unit,
     onSelectSubCategory: (String?) -> Unit,
     onSelectYear: (String) -> Unit,
@@ -693,9 +703,71 @@ private fun MobileLibraryContent(
         listOf("全部") + listOf("电影", "剧集", "综艺", "动漫", "纪录片", "短剧").filter { it in available }
     }
     val years = remember { listOf("全部年份", "2026", "2025", "2024", "2023", "更早") }
+    var showSitePicker by remember { mutableStateOf(false) }
+    val activeSiteName = remember(sites, activeSiteKey) {
+        sites.find { it.key == activeSiteKey }?.name ?: sites.firstOrNull()?.name ?: "换源"
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize().padding(top = 10.dp)) {
-        Text("全部片库", color = CineDeckColors.TextPrimary, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("全部片库", color = CineDeckColors.TextPrimary, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+            Box(
+                modifier = Modifier
+                    .height(30.dp)
+                    .liquidGlassPill(false)
+                    .clickable { showSitePicker = true }
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("⇄ $activeSiteName", color = Color(0xFF7DD3FC), fontSize = 11.sp, maxLines = 1)
+            }
+        }
+        if (showSitePicker) {
+            androidx.compose.ui.window.Dialog(onDismissRequest = { showSitePicker = false }) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 460.dp)
+                        .liquidGlassSurface(RoundedCornerShape(24.dp), elevated = true)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("快捷切换片源（共 ${sites.size} 个）", color = CineDeckColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text("关闭", color = CineDeckColors.TextSecondary, fontSize = 12.sp, modifier = Modifier.clickable { showSitePicker = false })
+                    }
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f, fill = false)
+                    ) {
+                        items(sites) { site ->
+                            val selected = site.key == activeSiteKey
+                            Box(
+                                modifier = Modifier
+                                    .height(38.dp)
+                                    .liquidGlassPill(selected = selected)
+                                    .clickable {
+                                        showSitePicker = false
+                                        onSwitchSite(site.key)
+                                    }
+                                    .padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    site.name,
+                                    color = if (selected) CineDeckColors.DeepNight else CineDeckColors.TextPrimary,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // 大类条（电影/剧集/综艺/动漫/纪录片/短剧，彻底跳过空父目录）
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(majorGroups) { grp ->

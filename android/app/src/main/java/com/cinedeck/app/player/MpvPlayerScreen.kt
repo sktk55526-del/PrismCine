@@ -1,5 +1,6 @@
 package com.cinedeck.app.player
 
+import android.graphics.PixelFormat
 import android.view.KeyEvent as AndroidKeyEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -120,6 +121,7 @@ fun MpvPlayerScreen(
     var danmakuEnabled by remember { mutableStateOf(false) }
     var danmakuItems by remember(movie.id, currentEpIdx) { mutableStateOf<List<DanmakuItem>>(emptyList()) }
     var subScaleIdx by remember { mutableIntStateOf(1) }
+    var swapUvEnabled by remember { mutableStateOf(false) }
     var customSubUrl by remember { mutableStateOf("") }
     var showSourceDrawer by remember { mutableStateOf(false) }
     var showEpisodeDrawer by remember { mutableStateOf(false) }
@@ -421,20 +423,29 @@ fun MpvPlayerScreen(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 SurfaceView(ctx).apply {
+                    holder.setFormat(PixelFormat.RGBA_8888)
                     holder.addCallback(object : SurfaceHolder.Callback {
                         override fun surfaceCreated(holder: SurfaceHolder) {
                             runCatching {
                                 MPVLib.create(ctx.applicationContext)
-                                MPVLib.setOptionString("profile", "fast")
-                                MPVLib.setOptionString("vo", "gpu")
+                                // 优先走电视系统原生硬解直出通道 (mediacodec_embed)，彻底绕过部分电视盒子 GPU OpenGL ES 偏蓝/红蓝反转问题
+                                if (hwDecode) {
+                                    MPVLib.setOptionString("vo", "mediacodec_embed,gpu")
+                                    MPVLib.setOptionString("hwdec", "mediacodec,mediacodec-copy,auto-safe")
+                                } else {
+                                    MPVLib.setOptionString("vo", "gpu")
+                                    MPVLib.setOptionString("hwdec", "no")
+                                }
                                 MPVLib.setOptionString("gpu-context", "android")
-                                MPVLib.setOptionString("opengl-es", "yes")
+                                MPVLib.setOptionString("scale", "bilinear")
+                                MPVLib.setOptionString("cscale", "bilinear")
+                                MPVLib.setOptionString("dscale", "bilinear")
                                 MPVLib.setOptionString("ytdl", "no")
                                 MPVLib.setOptionString("tls-verify", "no")
                                 MPVLib.setOptionString("hr-seek", "no")
                                 MPVLib.setOptionString("video-sync", "audio")
                                 MPVLib.setOptionString("vd-lavc-threads", "4")
-                                // 色彩还原保护：避免 HDR/广色域或电视盒子驱动导致的偏色/发灰
+                                // 色彩还原保护：避免 HDR/广色域在普通电视上偏色/发灰
                                 MPVLib.setOptionString("tone-mapping", "hable")
                                 MPVLib.setOptionString("hdr-compute-peak", "no")
                                 // 秒开起播 + 极速快进恢复（0.2s 有帧即播 + 小块流读取 + fastseek）
@@ -457,11 +468,6 @@ fun MpvPlayerScreen(
                                 MPVLib.setOptionString(
                                     "user-agent",
                                     "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36"
-                                )
-                                // 真机电视盒子必须优先 mediacodec-copy，避免零拷贝 mediacodec 在国产盒子 GPU 上红蓝通道错位/偏色
-                                MPVLib.setOptionString(
-                                    "hwdec",
-                                    if (hwDecode) "mediacodec-copy" else "no"
                                 )
                                 MPVLib.init()
                                 MPVLib.attachSurface(holder.surface)
@@ -701,6 +707,29 @@ fun MpvPlayerScreen(
                     ) {
                         Text("清除本剧片头片尾记忆", color = CineDeckColors.TextSecondary, fontSize = 11.sp)
                     }
+                }
+
+                // 色彩矫正开关（针对极个别红蓝通道颠倒的电视盒子，一键秒纠偏）
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(34.dp)
+                        .tvFocusClickable(shape = CircleShape) {
+                            swapUvEnabled = !swapUvEnabled
+                            if (mpvReady) {
+                                runCatching { MPVLib.command("vf", "toggle", "lavfi=[swapuv]") }
+                            }
+                            toastMessage = if (swapUvEnabled) "已开启红蓝通道矫正" else "已恢复默认色彩通道"
+                        }
+                        .liquidGlassPill(selected = swapUvEnabled),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        if (swapUvEnabled) "红蓝偏色矫正：已开启" else "画面偏蓝？点此一键矫正色彩",
+                        color = if (swapUvEnabled) CineDeckColors.DeepNight else CineDeckColors.TextPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
                 }
 
                 // 字幕轨道与外挂字幕（SRT / ASS / VTT）

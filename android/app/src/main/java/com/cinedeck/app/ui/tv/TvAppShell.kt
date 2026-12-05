@@ -283,7 +283,7 @@ fun TvAppShell(
             }
         }
 
-        // 2) 片库首屏仅先拉第 1 页（速度直接减半），到位立刻填充片库
+        // 2) 片库首屏先拉第 1 页立刻出画，再后台静默串行补齐到 80 部（不堵车、下翻丝滑不断档）
         scope.launch {
             val rawFeed = repo.loadHomeFeed(pages = 1)
             val filtered = rawFeed.filter { groupForCategoryName(it.category) != "体育" }
@@ -297,6 +297,25 @@ fun TvAppShell(
                 PosterImageLoader.prefetch(context, filtered.map { it.posterUrl }, maxCount = 18)
             }
             onHomeReady()
+
+            // 后台静默补齐「全部」片库到 80 部（串行单请求，绝不抢网）
+            var acc = filtered
+            var pg = 1
+            while (acc.size < 80 && pg < 4) {
+                delay(180)
+                pg++
+                val more = repo.loadCategoryPage(null, pg).filter { groupForCategoryName(it.category) != "体育" }
+                if (more.isEmpty()) break
+                val seen = acc.map { "${it.siteKey}_${it.id}" }.toSet()
+                val fresh = more.filter { "${it.siteKey}_${it.id}" !in seen }
+                if (fresh.isEmpty()) break
+                acc = acc + fresh
+                siteLatestMovies = acc
+                if (selectedGroup == "全部" && selectedSubCategory == null) {
+                    libraryMovies = acc
+                    libraryPage = pg
+                }
+            }
         }
 
         // 3) 仅拉取分类列表，不做开机狂发后台预热，彻底避免与首页/海报/播放抢占采集站连接
@@ -509,7 +528,6 @@ fun TvAppShell(
                         selectedSubCategory = null
                         activeGroupSubIds = subIds
                         libraryLoadJob?.cancel()
-                        // 先用已有站内最新做 0ms 瞬时预填充，消除切分类卡顿感
                         val instantPreview = if (group == "全部") {
                             siteLatestMovies
                         } else {
@@ -520,16 +538,38 @@ fun TvAppShell(
                             isLoadingMore = true
                             libraryPage = 1
                             hasMoreLibrary = true
-                            val first = if (group == "全部") {
+                            var acc = if (group == "全部") {
                                 siteLatestMovies.ifEmpty {
                                     repo.loadCategoryPage(null, 1).filter { groupForCategoryName(it.category) != "体育" }
                                 }
                             } else {
                                 repo.loadMultiCategoryPage(subIds, 1)
                             }
-                            if (first.isNotEmpty()) libraryMovies = first
-                            hasMoreLibrary = first.isNotEmpty()
+                            if (acc.isNotEmpty()) libraryMovies = acc
+                            hasMoreLibrary = acc.isNotEmpty()
                             isLoadingMore = false
+
+                            // 首屏 20 部已秒出，后台静默串行补齐到 80 部，下翻连续丝滑
+                            var pg = if (group == "全部" && acc.size >= 40) (acc.size / 20).coerceAtLeast(1) else 1
+                            while (acc.size < 80 && pg < 4 && hasMoreLibrary) {
+                                delay(140)
+                                pg++
+                                val more = if (group == "全部") {
+                                    repo.loadCategoryPage(null, pg).filter { groupForCategoryName(it.category) != "体育" }
+                                } else {
+                                    repo.loadMultiCategoryPage(subIds, pg)
+                                }
+                                if (more.isEmpty()) {
+                                    hasMoreLibrary = false
+                                    break
+                                }
+                                val seen = acc.map { "${it.siteKey}_${it.id}" }.toSet()
+                                val fresh = more.filter { "${it.siteKey}_${it.id}" !in seen }
+                                if (fresh.isEmpty()) break
+                                acc = acc + fresh
+                                libraryMovies = acc
+                                libraryPage = pg
+                            }
                         }
                     },
                     onSelectSubCategory = { sub ->
@@ -540,15 +580,37 @@ fun TvAppShell(
                                 isLoadingMore = true
                                 libraryPage = 1
                                 hasMoreLibrary = true
-                                val first = if (sub == null) {
+                                var acc = if (sub == null) {
                                     if (selectedGroup == "全部") repo.loadCategoryPage(null, 1).filter { groupForCategoryName(it.category) != "体育" }
                                     else repo.loadMultiCategoryPage(activeGroupSubIds, 1)
                                 } else {
                                     repo.loadCategoryPage(sub.id, 1)
                                 }
-                                libraryMovies = first
-                                hasMoreLibrary = first.isNotEmpty()
+                                libraryMovies = acc
+                                hasMoreLibrary = acc.isNotEmpty()
                                 isLoadingMore = false
+
+                                var pg = 1
+                                while (acc.size < 80 && pg < 4 && hasMoreLibrary) {
+                                    delay(140)
+                                    pg++
+                                    val more = if (sub == null) {
+                                        if (selectedGroup == "全部") repo.loadCategoryPage(null, pg).filter { groupForCategoryName(it.category) != "体育" }
+                                        else repo.loadMultiCategoryPage(activeGroupSubIds, pg)
+                                    } else {
+                                        repo.loadCategoryPage(sub.id, pg)
+                                    }
+                                    if (more.isEmpty()) {
+                                        hasMoreLibrary = false
+                                        break
+                                    }
+                                    val seen = acc.map { "${it.siteKey}_${it.id}" }.toSet()
+                                    val fresh = more.filter { "${it.siteKey}_${it.id}" !in seen }
+                                    if (fresh.isEmpty()) break
+                                    acc = acc + fresh
+                                    libraryMovies = acc
+                                    libraryPage = pg
+                                }
                             }
                         }
                     },
@@ -1103,7 +1165,7 @@ private fun TvLibraryContent(
         derivedStateOf {
             val total = gridState.layoutInfo.totalItemsCount
             val lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            total > 0 && lastVisible >= total - 8
+            total > 0 && lastVisible >= total - 15
         }
     }
     LaunchedEffect(shouldLoadMore, movies.size) {
@@ -1126,8 +1188,10 @@ private fun TvLibraryContent(
                         modifier = Modifier
                             .height(34.dp)
                             .tvFocusClickable(shape = CircleShape) {
+                                val rawList = grouped[group].orEmpty()
+                                val realSubs = rawList.filterNot { isGenericParentLabel(group, it.name) }
                                 val subIds = if (group == "全部") emptyList()
-                                else grouped[group].orEmpty().mapNotNull { it.id }
+                                else (realSubs.ifEmpty { rawList }).mapNotNull { it.id }
                                 onSelectGroup(group, subIds)
                             }
                             .liquidGlassPill(selected = active)

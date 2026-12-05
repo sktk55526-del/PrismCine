@@ -285,10 +285,16 @@ class CineDeckRepository(private val appContext: Context) {
      */
     suspend fun loadMultiCategoryPage(categoryIds: List<String>, page: Int): List<UiMovie> = withContext(Dispatchers.IO) {
         if (categoryIds.isEmpty()) return@withContext loadCategoryPage(null, page)
-        val targets = categoryIds.take(4)
-        val slot = (page - 1).coerceAtLeast(0) % targets.size
+        val targets = categoryIds.take(6)
+        val startSlot = (page - 1).coerceAtLeast(0) % targets.size
         val subPage = ((page - 1).coerceAtLeast(0) / targets.size) + 1
-        loadCategoryPage(targets[slot], subPage)
+        // 若某个子分类恰好为空（例如空壳父目录），自动顺延尝试下一个子分类，绝不返回空页
+        for (offset in targets.indices) {
+            val idx = (startSlot + offset) % targets.size
+            val res = loadCategoryPage(targets[idx], subPage)
+            if (res.isNotEmpty()) return@withContext res
+        }
+        emptyList()
     }
 
     suspend fun loadMorePage(page: Int): List<UiMovie> = loadCategoryPage(null, page)

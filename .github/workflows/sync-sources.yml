@@ -33,3 +33,7 @@ jobs:
           git add sources/cinedeck.json sources/live.m3u android/app/src/main/assets/cinedeck.json
           git diff --cached --quiet || git commit -m "chore: daily auto sync verified PrismCine sources"
           git push
+      - name: Purge jsDelivr CDN cache for instant App refresh
+        run: |
+          curl -fsSL --max-time 10 "https://purge.jsdelivr.net/gh/sktk55526-del/PrismCine@main/sources/cinedeck.json" || true
+          curl -fsSL --max-time 10 "https://purge.jsdelivr.net/gh/sktk55526-del/PrismCine@main/sources/live.m3u" || true

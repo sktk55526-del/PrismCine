@@ -39,6 +39,9 @@ fn is_nsfw_or_junk(name: &str, sample_title: &str) -> bool {
         "嘿嘿", "破她处", "杏吧", "一本道", "caribbean", "heyzo", "色色", "福利", "伦理",
         "奶香", "跳蛋", "口交", "漏出", "露出", "调教", "少妇", "人妻", "熟女", "自慰",
         "逼里", "腥期", "成人", "情色", "av在线", "精品 采集", "黄瓜", "草莓", "香蕉",
+        "小鸡", "黄色", "ckzy", "ck资源", "老色逼", "色逼", "啪啪", "野战", "fingering",
+        "porn", "xxx", "4p", "白虎", "翘臀", "已婚妇女", "炮神", "性爱", "约炮", "偷拍",
+        "三级", "里番", "写真", "色猫", "草榴", "91", "麻花", "撸", "淫", "骚",
     ];
     blocked.iter().any(|kw| combined.contains(kw))
 }
@@ -200,16 +203,26 @@ async fn main() {
 
     verified.sort_by_key(|s| s.latency_ms);
 
-    // Deduplicate mirror sites returning the exact same latest title or same cleaned name, keep fastest Top 30
-    let mut seen_titles: HashSet<String> = HashSet::new();
+    // Deduplicate by canonical domain host + cleaned name, UNLIMITED (keep every verified independent host!)
+    let mut seen_hosts: HashSet<String> = HashSet::new();
     let mut seen_names: HashSet<String> = HashSet::new();
     let mut curated: Vec<CleanSite> = Vec::new();
     for s in verified {
-        if seen_titles.insert(s.sample_title.clone()) && seen_names.insert(s.name.to_ascii_lowercase()) {
+        let host = s
+            .api
+            .trim_start_matches("https://")
+            .trim_start_matches("http://")
+            .split('/')
+            .next()
+            .unwrap_or("")
+            .trim_start_matches("www.")
+            .trim_start_matches("api.")
+            .trim_start_matches("cj.")
+            .trim_start_matches("caiji.")
+            .to_ascii_lowercase();
+        let norm_name = s.name.to_ascii_lowercase();
+        if !host.is_empty() && seen_hosts.insert(host) && seen_names.insert(norm_name) {
             curated.push(s);
-            if curated.len() >= 30 {
-                break;
-            }
         }
     }
 

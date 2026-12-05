@@ -1,7 +1,25 @@
-# PrismCine 上游片源清单（精选近半年 GitHub 活跃维护、实测含兼容 HTTP JSON 采集源的 16 个纯净上游仓）
+# PrismCine 上游片源清单（精选近半年 GitHub 活跃维护的 TVBox + LunaTV + MoonTV + LibreTV 纯净上游仓）
 # GitHub Actions 每天北京时间 06:00 自动并发拉取全部上游，清洗 NSFW/死链/套壳，
-# 真实探测 .m3u8 视频流、去重镜像站并按速度排序生成 Top 30 极速活源输出到 sources/cinedeck.json
+# 真实探测 .m3u8 视频流、去重镜像站并按速度排序生成 Top 40 极速活源输出到 sources/cinedeck.json
 
+# === 1. LunaTV / MoonTV 每日自动测活高星仓（支持 api_site 格式） ===
+https://raw.githubusercontent.com/hafrey1/LunaTV-config/main/jingjian.json
+https://raw.githubusercontent.com/qianqikun/LunaTV-config/main/jingjian.json
+https://raw.githubusercontent.com/smallmain/moontv-aggr-config/main/full.json
+https://raw.githubusercontent.com/DaLongZhuaZi/moontv-config/main/config.json
+https://raw.githubusercontent.com/gxnas/666zmy-MoonTV-config/main/jingjian.json
+
+# === 2. LibreTV / TVBox 近一个月活跃更新仓 ===
+https://raw.githubusercontent.com/relaxjiahao/libretv-sub/main/box.json
+https://raw.githubusercontent.com/Weidon1998/libretv-sources/main/tvbox.json
+https://raw.githubusercontent.com/cailipc/libretv-tvbox/main/tvbox.json
+https://raw.githubusercontent.com/ancore1986/moontv-config/main/tvbox.json
+https://raw.githubusercontent.com/hany1123/tvbox-sub/main/sub.json
+https://raw.githubusercontent.com/wangguo0/tvbox-sub/main/merged.json
+https://raw.githubusercontent.com/hengge345666/tvbox-subs/main/subs.json
+https://raw.githubusercontent.com/1599304510-jpg/tvbox-config/main/tvbox.json
+
+# === 3. 经典活跃 HTTP JSON 聚合仓 ===
 https://tv.cc0cd.cc.cd
 https://raw.githubusercontent.com/mrlym/libretv-to-tvbox/main/tvbox.json
 https://raw.githubusercontent.com/DreamEditor/wang-tv-subs/main/tvbox-full.json
@@ -9,10 +27,52 @@ https://raw.githubusercontent.com/DreamEditor/wang-tv-subs/main/tvbox.json
 https://raw.githubusercontent.com/HowKongFish/tvbox-json/main/merged.json
 https://raw.githubusercontent.com/Zenglian990/tvbox/main/tv.json
 https://raw.githubusercontent.com/lzy993199129/TVBox/main/tvbox.json
-https://raw.githubusercontent.com/zhjiantao/tvbox/main/%E9%9D%9E%E5%87%A1.json
-https://raw.githubusercontent.com/zhjiantao/tvbox/main/%E9%87%8F%E5%AD%90%E8%B5%84%E6%BA%90.json
-https://raw.githubusercontent.com/zhjiantao/tvbox/main/%E6%9A%B4%E9%A3%8E.json
-https://raw.githubusercontent.com/zhjiantao/tvbox/main/%E9%80%9F%E6%92%AD.json
 https://pastebin.com/raw/gtbKvnE1
 http://xhztv.top/4k.json
 https://api.hgyx.vip/hgyx.json
+
+# === 4. 全网深度挖掘高含金量 MacCMS 采集大全仓 ===
+https://raw.githubusercontent.com/xiongjian83/TvBox/main/ZY.json
+https://raw.githubusercontent.com/dlgt7/TVbox-interface/main/jj.json
+https://raw.githubusercontent.com/yw88075/tvbox/main/yw.json
+https://raw.githubusercontent.com/liu673cn/box/main/m.json
+https://raw.githubusercontent.com/ne7359/tvurl/main/0825.json
+https://raw.githubusercontent.com/cnnbgo/tvbox/main/2.json
+https://raw.githubusercontent.com/a736240087/tvbox/main/2.json
+
+# === 5. 全网深度扩充：MoonTV / OrionTV / MoviePilot / XPTV / 东瓜 / SyncNext / 采集大全 ===
+https://raw.githubusercontent.com/Stardm0/MoonTV/main/config.json
+https://raw.githubusercontent.com/jeffernn/joyflix/main/config.json
+https://raw.githubusercontent.com/moli-xia/MoonTV-app/main/config.json
+https://raw.githubusercontent.com/zhumengkang/edgeone-moontv/main/config.json
+https://raw.githubusercontent.com/liubing19860405/MoonTV/main/config.json
+https://raw.githubusercontent.com/jxxghp/MoviePilot-Plugins/main/plugins.v3/lunatvsource/fallback_sources.json
+https://raw.githubusercontent.com/webshellren/XMoonTV/main/config.json
+https://raw.githubusercontent.com/vodtv/api/main/jingjian.json
+https://raw.githubusercontent.com/vodtv/api/main/LunaTV-config.json
+https://raw.githubusercontent.com/gxnas/TvBox/main/config.json
+https://raw.githubusercontent.com/gxnas/TvBox/main/LunaTV.json
+https://raw.githubusercontent.com/Hululu007/drpy-node/main/scripts/mjs/moontv.json
+https://raw.githubusercontent.com/yutian81/data-source/main/OrionTV/config.json
+https://raw.githubusercontent.com/fangkuia/XPTV/main/all.json
+https://raw.githubusercontent.com/fangkuia/XPTV/main/CMS/TV.json
+https://raw.githubusercontent.com/wlcmc1972/tvbox/main/zy.json
+https://raw.githubusercontent.com/tushen6/Tomorrow/master/caiji.json
+https://raw.githubusercontent.com/Minerchu/dongguaTV/main/sources.json
+https://raw.githubusercontent.com/qoli/syncnext-api/main/sources.json
+https://raw.githubusercontent.com/guot55/yg/main/jsm.json
+https://raw.githubusercontent.com/cluntop/tvbox/main/js/cj.json
+https://raw.githubusercontent.com/07751000/001github.io/main/vod.json
+https://raw.githubusercontent.com/kcjsd/TVBOXZY/main/app.json
+https://raw.githubusercontent.com/jyoketsu/tv/main/m.json
+
+# === 6. 终极扩容：uz影视官方 / 2hacc / shidahuilang / hl128k / cms-player / franksun ===
+https://raw.githubusercontent.com/franksun1211/TVBOX/main/box.json
+https://raw.githubusercontent.com/2hacc/Video/main/zy.json
+https://raw.githubusercontent.com/shidahuilang/shuyuan-bak/main/UZ.json
+https://raw.githubusercontent.com/YYDS678/uzVideo/main/video_sources_default.json
+https://raw.githubusercontent.com/hl128k/tvbox/main/tv/0/anaer_meow.json
+https://raw.githubusercontent.com/Yu9191/Rewrite/main/VOL.json
+https://raw.githubusercontent.com/1771245847/TvBox/master/uzys.json
+https://raw.githubusercontent.com/cms-player/vod-source/main/source.json
+https://raw.githubusercontent.com/1771245847/TvBox/master/catbox.json

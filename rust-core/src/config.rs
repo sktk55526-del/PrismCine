@@ -233,17 +233,60 @@ fn extract_sites_resilient(cleaned: &str) -> Vec<SourceSite> {
     sites
 }
 
-/// Parses a TVBox or CineDeck subscription JSON string into HTTP-compatible `SourceSite` entries.
-/// Automatically skips JAR/Spider-only sites (`csp_*`) that require Android DexClassLoader.
+/// Parses a TVBox (`sites: [...]`) or MoonTV/LunaTV/LibreTV (`api_site: {...}`) subscription JSON
+/// into HTTP-compatible `SourceSite` entries. Automatically skips JAR/Spider-only sites (`csp_*`).
 pub fn parse_subscription_json(raw: &str) -> Result<Vec<SourceSite>, CoreError> {
     let cleaned = strip_json_comments(raw);
     if let Ok(root) = serde_json::from_str::<serde_json::Value>(&cleaned) {
-        if let Some(arr) = root.get("sites").and_then(|v| v.as_array()) {
-            let sites: Vec<SourceSite> = arr
-                .iter()
-                .enumerate()
-                .filter_map(|(idx, v)| parse_site_value(v, idx))
-                .collect();
+        let mut sites = Vec::new();
+        // 1) Standard TVBox `sites` array or top-level JSON array of site objects
+        if let Some(arr) = root
+            .get("sites")
+            .and_then(|v| v.as_array())
+            .or_else(|| root.as_array())
+        {
+            sites.extend(
+                arr.iter()
+                    .enumerate()
+                    .filter_map(|(idx, v)| parse_site_value(v, idx)),
+            );
+        }
+        // 2) MoonTV / LunaTV / LibreTV `api_site` object map
+        if let Some(map) = root.get("api_site").and_then(|v| v.as_object()) {
+            for (k, v) in map {
+                if let Some(obj) = v.as_object() {
+                    let api = obj
+                        .get("api")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    if (!api.starts_with("http://") && !api.starts_with("https://"))
+                        || api.contains("/at/xml")
+                    {
+                        continue;
+                    }
+                    let raw_name = obj
+                        .get("name")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or(k)
+                        .trim()
+                        .trim_start_matches(|c: char| !c.is_alphanumeric() && (c as u32) > 0x1F000)
+                        .trim_matches(|c: char| c == '-' || c == ' ')
+                        .to_string();
+                    let name = if raw_name.is_empty() { k.clone() } else { raw_name };
+                    sites.push(SourceSite {
+                        key: k.clone(),
+                        name,
+                        api_url: api,
+                        enabled: true,
+                        latency_ms: None,
+                        healthy: true,
+                    });
+                }
+            }
+        }
+        if !sites.is_empty() {
             return Ok(sites);
         }
     }
@@ -254,7 +297,7 @@ pub fn parse_subscription_json(raw: &str) -> Result<Vec<SourceSite>, CoreError> 
     }
 
     Err(CoreError::Parse {
-        msg: "Invalid TVBox/subscription JSON".to_string(),
+        msg: "Invalid TVBox/MoonTV subscription JSON".to_string(),
     })
 }
 

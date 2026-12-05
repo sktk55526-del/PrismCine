@@ -33,6 +33,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -169,6 +171,7 @@ fun TvAppShell(
     var iptvChannels by remember { mutableStateOf<List<IptvChannel>>(IptvRepository.defaultChannels) }
     var availableUpdate by remember { mutableStateOf<ReleaseUpdateInfo?>(null) }
     var updateDownloadProgress by remember { mutableIntStateOf(-1) }
+    var updateDownloadStatus by remember { mutableStateOf("") }
     var updateDialogError by remember { mutableStateOf<String?>(null) }
     var expandedQrUrl by remember { mutableStateOf<String?>(null) }
     var reloadTick by remember { mutableIntStateOf(0) }
@@ -918,14 +921,22 @@ fun TvAppShell(
             }
         }
 
-        // GitHub 云端 OTA 发现新版本弹窗
+        // GitHub 云端 OTA 发现新版本弹窗（独立 Dialog 锁焦 + 首帧自动聚焦到「立即更新」按钮）
         availableUpdate?.let { info ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.65f)),
-                contentAlignment = Alignment.Center
+            val updateBtnFocus = remember(info) { FocusRequester() }
+            androidx.compose.ui.window.Dialog(
+                onDismissRequest = {
+                    if (updateDownloadProgress !in 0..99) {
+                        availableUpdate = null
+                        updateDownloadProgress = -1
+                        updateDialogError = null
+                    }
+                }
             ) {
+                LaunchedEffect(info) {
+                    delay(60)
+                    runCatching { updateBtnFocus.requestFocus() }
+                }
                 Column(
                     modifier = Modifier
                         .width(460.dp)
@@ -962,7 +973,9 @@ fun TvAppShell(
                                 modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape)
                             )
                             Text(
-                                if (updateDownloadProgress < 100) "正在下载更新包 $updateDownloadProgress%..." else "下载完成，正在拉起系统安装...",
+                                updateDownloadStatus.ifBlank {
+                                    if (updateDownloadProgress < 100) "正在下载更新包 $updateDownloadProgress%..." else "下载完成，正在拉起系统安装..."
+                                },
                                 color = CineDeckColors.TextSecondary,
                                 fontSize = 11.sp,
                                 fontFamily = FontFamily.Monospace
@@ -979,19 +992,27 @@ fun TvAppShell(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(42.dp)
+                                .focusRequester(updateBtnFocus)
                                 .tvFocusClickable(shape = CircleShape, enabled = updateDownloadProgress !in 0..99) {
                                     scope.launch {
                                         updateDialogError = null
                                         updateDownloadProgress = 0
-                                        val dl = AppUpdater.downloadApk(context, info.apkUrl) { pct ->
-                                            updateDownloadProgress = pct
-                                        }
+                                        updateDownloadStatus = "正在测速连接下载节点..."
+                                        val dl = AppUpdater.downloadApk(
+                                            context = context,
+                                            apkUrl = info.apkUrl,
+                                            onStatus = { st -> updateDownloadStatus = st },
+                                            onProgress = { pct -> updateDownloadProgress = pct }
+                                        )
                                         dl.fold(
                                             onSuccess = { file ->
-                                                AppUpdater.triggerSystemInstall(context, file).onFailure { e ->
-                                                    updateDialogError = e.message
-                                                    updateDownloadProgress = -1
-                                                }
+                                                AppUpdater.triggerSystemInstall(context, file).fold(
+                                                    onSuccess = { updateDownloadProgress = -1 },
+                                                    onFailure = { e ->
+                                                        updateDialogError = e.message
+                                                        updateDownloadProgress = -1
+                                                    }
+                                                )
                                             },
                                             onFailure = { e ->
                                                 updateDialogError = e.message ?: "下载失败，请稍后重试"

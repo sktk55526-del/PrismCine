@@ -1479,13 +1479,21 @@ private fun MobileProfileContent(
                                 modifier = Modifier.weight(1f).height(36.dp).liquidGlassPill(selected = updateInfo != null).clickable {
                                     val info = updateInfo
                                     if (info != null) {
+                                        if (updateStatus.contains("节点") || updateStatus.contains("下载中")) return@clickable
                                         scope.launch {
-                                            updateStatus = "下载新版本中..."
-                                            val dl = AppUpdater.downloadApk(context, info.apkUrl) { pct -> updateStatus = "下载中 $pct%" }
+                                            updateStatus = "正在连接加速节点..."
+                                            val dl = AppUpdater.downloadApk(
+                                                context = context,
+                                                apkUrl = info.apkUrl,
+                                                onStatus = { st -> updateStatus = st },
+                                                onProgress = { }
+                                            )
                                             dl.onSuccess { file ->
-                                                AppUpdater.triggerSystemInstall(context, file)
-                                                updateStatus = "已调起安装器"
-                                            }.onFailure { updateStatus = it.message ?: "下载失败" }
+                                                AppUpdater.triggerSystemInstall(context, file).fold(
+                                                    onSuccess = { updateStatus = "已调起系统安装器" },
+                                                    onFailure = { e -> updateStatus = e.message ?: "无法调起安装器" }
+                                                )
+                                            }.onFailure { updateStatus = it.message ?: "下载失败，请重试" }
                                         }
                                     } else {
                                         scope.launch {

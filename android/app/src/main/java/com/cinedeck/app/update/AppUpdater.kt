@@ -32,7 +32,13 @@ data class ReleaseUpdateInfo(
 object AppUpdater {
     private val client = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+
+    private val downloadClient = OkHttpClient.Builder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 
@@ -120,23 +126,25 @@ object AppUpdater {
     }
 
     /**
-     * 国内 GitHub 加速镜像列表（实测可用优先，最后自动回退直连，下载速度提升 5~20 倍）
+     * 国内 GitHub 加速镜像列表（按实测下载速度排序，卡顿/慢速自动切换下一节点，最后回退直连）
      */
-    private fun buildDownloadCandidates(rawUrl: String): List<String> {
+    private fun buildDownloadCandidates(rawUrl: String): List<Pair<String, String>> {
         val u = rawUrl.trim()
         if (!u.startsWith("https://github.com/") && !u.startsWith("https://objects.githubusercontent.com/")) {
-            return listOf(u)
+            return listOf("直连" to u)
         }
         return listOf(
-            "https://ghfast.top/$u",
-            "https://gh-proxy.com/$u",
-            u
+            "极速节点1" to "https://gh-proxy.com/$u",
+            "香港节点2" to "https://hk.gh-proxy.com/$u",
+            "备用节点3" to "https://ghfast.top/$u",
+            "官方直连" to u
         )
     }
 
     suspend fun downloadApk(
         context: Context,
         apkUrl: String,
+        onStatus: (String) -> Unit = {},
         onProgress: (Int) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
@@ -145,23 +153,34 @@ object AppUpdater {
             val candidates = buildDownloadCandidates(apkUrl)
             var lastError: Throwable? = null
 
-            for (candidateUrl in candidates) {
+            for ((idx, pair) in candidates.withIndex()) {
+                val (label, candidateUrl) = pair
                 if (outFile.exists()) outFile.delete()
+                withContext(Dispatchers.Main) {
+                    onProgress(0)
+                    onStatus("正在连接 $label (${idx + 1}/${candidates.size})...")
+                }
                 val attempt = runCatching {
                     val req = Request.Builder()
                         .url(candidateUrl)
                         .header("User-Agent", "PrismCine/${BuildConfig.VERSION_NAME}")
                         .build()
 
-                    client.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
+                    downloadClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) throw IllegalStateException("$label 返回 HTTP ${resp.code}")
                         val contentType = resp.header("Content-Type").orEmpty().lowercase()
                         if (contentType.contains("text/html")) {
-                            throw IllegalStateException("镜像返回网页而非安装包")
+                            throw IllegalStateException("$label 返回网页而非安装包")
                         }
                         val body = resp.body ?: throw IllegalStateException("下载内容为空")
                         val total = body.contentLength()
+                        val effectiveTotal = if (total > 0) total else 34_000_000L
                         var downloaded = 0L
+                        val startMs = System.currentTimeMillis()
+                        var windowStartMs = startMs
+                        var windowBytes = 0L
+                        var lastUiMs = 0L
+
                         body.byteStream().use { input ->
                             FileOutputStream(outFile).use { output ->
                                 val buf = ByteArray(64 * 1024)
@@ -170,11 +189,35 @@ object AppUpdater {
                                 while (input.read(buf).also { n = it } != -1) {
                                     output.write(buf, 0, n)
                                     downloaded += n
-                                    if (total > 0) {
-                                        val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
-                                        if (pct != lastPct) {
-                                            lastPct = pct
+                                    windowBytes += n
+                                    val now = System.currentTimeMillis()
+
+                                    // 慢速/卡死自动熔断：连续 6 秒平均速度低于 40 KB/s 立刻切下一个节点
+                                    val winElapsed = now - windowStartMs
+                                    if (winElapsed >= 6000L) {
+                                        val speedBps = (windowBytes * 1000L) / winElapsed.coerceAtLeast(1L)
+                                        if (speedBps < 40 * 1024L) {
+                                            throw IllegalStateException("$label 速度过慢，切换下一节点")
+                                        }
+                                        windowStartMs = now
+                                        windowBytes = 0L
+                                    }
+                                    if (now - startMs > 90_000L) {
+                                        throw IllegalStateException("$label 下载超时，切换下一节点")
+                                    }
+
+                                    val rawPct = ((downloaded * 100L) / effectiveTotal).toInt()
+                                    val pct = if (total > 0) rawPct.coerceIn(0, 100) else rawPct.coerceIn(1, 99)
+                                    if (pct != lastPct || now - lastUiMs >= 450L) {
+                                        lastPct = pct
+                                        lastUiMs = now
+                                        val elapsedSec = ((now - startMs).coerceAtLeast(200L)) / 1000.0
+                                        val mbps = (downloaded / 1048576.0) / elapsedSec
+                                        val speedStr = if (mbps >= 1.0) String.format("%.1f MB/s", mbps)
+                                        else String.format("%.0f KB/s", mbps * 1024.0)
+                                        withContext(Dispatchers.Main) {
                                             onProgress(pct)
+                                            onStatus("$label · $pct% · $speedStr")
                                         }
                                     }
                                 }
@@ -188,7 +231,10 @@ object AppUpdater {
                     if (outFile.length() < 1_000_000L) {
                         throw IllegalStateException("下载的安装包异常偏小")
                     }
-                    onProgress(100)
+                    withContext(Dispatchers.Main) {
+                        onProgress(100)
+                        onStatus("下载完成，正在拉起系统安装...")
+                    }
                     outFile
                 }
                 if (attempt.isSuccess) {

@@ -1,4 +1,18 @@
-# CineDeck 上游片源清单（每行一个 TVBox 订阅链接，支持 # 注释）
-# 以后从 GitHub 找到新源，直接往下面加一行，然后运行 scripts\sync-sources.ps1 即可自动清洗去重测速
+# PrismCine 上游片源清单（精选近半年 GitHub 活跃维护、实测含兼容 HTTP JSON 采集源的 16 个纯净上游仓）
+# GitHub Actions 每天北京时间 06:00 自动并发拉取全部上游，清洗 NSFW/死链/套壳，
+# 真实探测 .m3u8 视频流、去重镜像站并按速度排序生成 Top 30 极速活源输出到 sources/cinedeck.json
 
 https://tv.cc0cd.cc.cd
+https://raw.githubusercontent.com/mrlym/libretv-to-tvbox/main/tvbox.json
+https://raw.githubusercontent.com/DreamEditor/wang-tv-subs/main/tvbox-full.json
+https://raw.githubusercontent.com/DreamEditor/wang-tv-subs/main/tvbox.json
+https://raw.githubusercontent.com/HowKongFish/tvbox-json/main/merged.json
+https://raw.githubusercontent.com/Zenglian990/tvbox/main/tv.json
+https://raw.githubusercontent.com/lzy993199129/TVBox/main/tvbox.json
+https://raw.githubusercontent.com/zhjiantao/tvbox/main/%E9%9D%9E%E5%87%A1.json
+https://raw.githubusercontent.com/zhjiantao/tvbox/main/%E9%87%8F%E5%AD%90%E8%B5%84%E6%BA%90.json
+https://raw.githubusercontent.com/zhjiantao/tvbox/main/%E6%9A%B4%E9%A3%8E.json
+https://raw.githubusercontent.com/zhjiantao/tvbox/main/%E9%80%9F%E6%92%AD.json
+https://pastebin.com/raw/gtbKvnE1
+http://xhztv.top/4k.json
+https://api.hgyx.vip/hgyx.json

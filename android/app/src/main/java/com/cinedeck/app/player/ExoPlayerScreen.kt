@@ -1,5 +1,7 @@
 package com.cinedeck.app.player
 
+import android.content.Context
+import android.media.AudioManager
 import android.net.TrafficStats
 import android.net.Uri
 import android.os.Process
@@ -19,8 +21,10 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Pause
@@ -53,6 +57,8 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -78,6 +84,31 @@ private fun exoFormatTime(sec: Double): String {
     val s = total % 60
     return if (h > 0) String.format("%02d:%02d:%02d", h, m, s)
     else String.format("%02d:%02d", m, s)
+}
+
+private data class ExoAudioTrackOption(
+    val label: String,
+    val group: Tracks.Group,
+    val trackIndex: Int,
+    val selected: Boolean
+)
+
+private fun extractExoAudioTracks(tracks: Tracks): List<ExoAudioTrackOption> {
+    val result = mutableListOf<ExoAudioTrackOption>()
+    var idx = 1
+    for (group in tracks.groups) {
+        if (group.type != C.TRACK_TYPE_AUDIO) continue
+        for (i in 0 until group.length) {
+            if (!group.isTrackSupported(i)) continue
+            val fmt = group.getTrackFormat(i)
+            val lang = fmt.language?.takeIf { it.isNotBlank() && it != "und" } ?: "音轨$idx"
+            val ch = if (fmt.channelCount > 0) " ${fmt.channelCount}ch" else ""
+            val lbl = fmt.label?.takeIf { it.isNotBlank() } ?: "$lang$ch"
+            result.add(ExoAudioTrackOption(lbl, group, i, group.isTrackSelected(i)))
+            idx++
+        }
+    }
+    return result
 }
 
 private fun exoFormatSpeed(bytesPerSec: Double): String {
@@ -148,6 +179,12 @@ fun ExoPlayerScreen(
     var seekSliderValue by remember { mutableFloatStateOf(0f) }
     var netSpeedBytes by remember { mutableDoubleStateOf(0.0) }
 
+    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    val maxVolume = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
+    var currentVolume by remember { mutableIntStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)) }
+    var isMuted by remember { mutableStateOf(false) }
+    var audioTracks by remember { mutableStateOf<List<ExoAudioTrackOption>>(emptyList()) }
+
     val speeds = remember { listOf(1.0f, 1.25f, 1.5f, 2.0f) }
     val aspectLabels = remember { listOf("自适应", "铺满", "拉伸") }
     val aspectModes = remember {
@@ -193,9 +230,11 @@ fun ExoPlayerScreen(
     val currentEpisode = currentLine?.episodes?.find { it.index == currentEpIdx }
         ?: currentLine?.episodes?.getOrNull((currentEpIdx - 1).coerceAtLeast(0))
         ?: currentLine?.episodes?.firstOrNull()
-    val rawStreamUrl = currentEpisode?.streamUrl ?: "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
+    val rawStreamUrl = currentEpisode?.streamUrl?.trim().orEmpty()
     val streamUrl = remember(rawStreamUrl, adFilterEnabled, isLive) {
-        if (isLive) rawStreamUrl else LocalAdFilterProxy.wrapIfEnabled(rawStreamUrl, adFilterEnabled)
+        if (rawStreamUrl.isEmpty()) ""
+        else if (isLive) rawStreamUrl
+        else LocalAdFilterProxy.wrapIfEnabled(rawStreamUrl, adFilterEnabled)
     }
 
     fun commitSeek(fraction: Float) {
@@ -234,10 +273,19 @@ fun ExoPlayerScreen(
         return false
     }
 
-    // 加载播放源（含外挂字幕支持）
+    // 加载播放源（含外挂字幕支持与空链接容错）
     LaunchedEffect(streamUrl, activeSubtitleUrl) {
+        if (streamUrl.isBlank()) {
+            isBuffering = false
+            exoPlayer.stop()
+            toastMessage = "当前暂无可用播放源，请尝试切换线路"
+            return@LaunchedEffect
+        }
         isBuffering = true
         val builder = MediaItem.Builder().setUri(Uri.parse(streamUrl))
+        if (streamUrl.contains(".m3u8", ignoreCase = true) || streamUrl.contains("/m3u8?", ignoreCase = true)) {
+            builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+        }
         val sub = activeSubtitleUrl?.trim()
         if (!sub.isNullOrEmpty()) {
             val mime = when {
@@ -394,8 +442,19 @@ fun ExoPlayerScreen(
         }
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(exoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                isBuffering = false
+                toastMessage = "播放失败（${error.errorCodeName}），建议点击「切换线路」换源"
+            }
+            override fun onTracksChanged(tracks: Tracks) {
+                audioTracks = extractExoAudioTracks(tracks)
+            }
+        }
+        exoPlayer.addListener(listener)
         onDispose {
+            exoPlayer.removeListener(listener)
             if (!isLive && positionSec > 2.0) {
                 onSaveProgress(currentEpIdx, positionSec.toLong(), durationSec.toLong())
             }
@@ -555,22 +614,95 @@ fun ExoPlayerScreen(
             }
         }
 
-        // 右侧悬浮「字幕与片头片尾」工具抽屉
+        // 右侧悬浮「音轨、音量与字幕」工具抽屉（严格位于进度条上方，可上下滚动）
         if (showToolsDrawer) {
             Column(
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 24.dp)
+                    .align(Alignment.TopEnd)
+                    .padding(top = 72.dp, end = 24.dp, bottom = 148.dp)
                     .width(350.dp)
                     .liquidGlassSurface(RoundedCornerShape(26.dp), elevated = true)
+                    .verticalScroll(rememberScrollState())
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("字幕与片头片尾设置", color = CineDeckColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text("音轨、音量与字幕设置", color = CineDeckColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     Box(modifier = Modifier.tvFocusClickable(shape = CircleShape) { showToolsDrawer = false }.padding(horizontal = 10.dp, vertical = 4.dp)) {
                         Text("完成", color = CineDeckColors.TextSecondary, fontSize = 12.sp)
                     }
+                }
+                // 音量与一键静音控制
+                val volPct = ((currentVolume * 100f) / maxVolume).toInt().coerceIn(0, 100)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        if (isMuted) "音量 静音" else "音量 $volPct%",
+                        color = CineDeckColors.TextSecondary,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.width(68.dp)
+                    )
+                    Box(
+                        modifier = Modifier.weight(1f).height(32.dp).tvFocusClickable(shape = CircleShape) {
+                            isMuted = !isMuted
+                            exoPlayer.volume = if (isMuted) 0f else 1f
+                            toastMessage = if (isMuted) "已静音" else "已取消静音"
+                        }.liquidGlassPill(selected = isMuted),
+                        contentAlignment = Alignment.Center
+                    ) { Text(if (isMuted) "取消静音" else "静音", color = if (isMuted) CineDeckColors.DeepNight else CineDeckColors.TextPrimary, fontSize = 11.sp) }
+                    Box(
+                        modifier = Modifier.width(44.dp).height(32.dp).tvFocusClickable(shape = CircleShape) {
+                            val next = (currentVolume - 1).coerceAtLeast(0)
+                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
+                            currentVolume = next
+                            if (isMuted && next > 0) { isMuted = false; exoPlayer.volume = 1f }
+                        }.liquidGlassPill(false),
+                        contentAlignment = Alignment.Center
+                    ) { Text("－", color = CineDeckColors.TextPrimary, fontSize = 13.sp) }
+                    Box(
+                        modifier = Modifier.width(44.dp).height(32.dp).tvFocusClickable(shape = CircleShape) {
+                            val next = (currentVolume + 1).coerceAtMost(maxVolume)
+                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
+                            currentVolume = next
+                            if (isMuted) { isMuted = false; exoPlayer.volume = 1f }
+                        }.liquidGlassPill(false),
+                        contentAlignment = Alignment.Center
+                    ) { Text("＋", color = CineDeckColors.TextPrimary, fontSize = 13.sp) }
+                }
+                // 多音轨实时切换
+                if (audioTracks.size > 1) {
+                    Text("切换音轨（共 ${audioTracks.size} 条）", color = CineDeckColors.TextSecondary, fontSize = 11.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        audioTracks.take(4).forEach { opt ->
+                            Box(
+                                modifier = Modifier.weight(1f).height(30.dp).tvFocusClickable(shape = CircleShape) {
+                                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                        .buildUpon()
+                                        .setOverrideForType(TrackSelectionOverride(opt.group.mediaTrackGroup, opt.trackIndex))
+                                        .build()
+                                    toastMessage = "已切换音轨：${opt.label}"
+                                }.liquidGlassPill(selected = opt.selected),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    opt.label,
+                                    color = if (opt.selected) CineDeckColors.DeepNight else CineDeckColors.TextPrimary,
+                                    fontSize = 10.sp,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        "音轨：${audioTracks.firstOrNull()?.label ?: "默认音轨"}（单音轨）",
+                        color = CineDeckColors.TextMuted,
+                        fontSize = 11.sp
+                    )
                 }
                 Text(
                     "本剧记忆：片头 ${if (savedIntroSec > 0) "${savedIntroSec}s" else "未设"} · 片尾 ${if (savedOutroSec > 0) "剩${savedOutroSec}s跳过" else "未设"}",
@@ -638,15 +770,14 @@ fun ExoPlayerScreen(
             }
         }
 
-        // 右侧悬浮选集抽屉
+        // 右侧悬浮选集抽屉（严格位于进度条上方，支持上下滑动）
         if (showEpisodeDrawer) {
             val epList = currentLine?.episodes ?: emptyList()
             Column(
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 24.dp)
+                    .align(Alignment.TopEnd)
+                    .padding(top = 72.dp, end = 24.dp, bottom = 148.dp)
                     .width(340.dp)
-                    .heightIn(max = 420.dp)
                     .liquidGlassSurface(RoundedCornerShape(26.dp), elevated = true)
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -662,7 +793,7 @@ fun ExoPlayerScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(vertical = 4.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false)
                 ) {
                     items(epList) { ep ->
                         val selected = ep.index == currentEpIdx
@@ -682,14 +813,13 @@ fun ExoPlayerScreen(
             }
         }
 
-        // 右侧悬浮切源抽屉
+        // 右侧悬浮切源抽屉（严格位于进度条上方，支持上下滑动）
         if (showSourceDrawer) {
             Column(
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 24.dp)
+                    .align(Alignment.TopEnd)
+                    .padding(top = 72.dp, end = 24.dp, bottom = 148.dp)
                     .width(320.dp)
-                    .heightIn(max = 420.dp)
                     .liquidGlassSurface(RoundedCornerShape(26.dp), elevated = true)
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -700,7 +830,7 @@ fun ExoPlayerScreen(
                         Text("完成", color = CineDeckColors.TextSecondary, fontSize = 12.sp)
                     }
                 }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 4.dp), modifier = Modifier.fillMaxWidth()) {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 4.dp), modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
                     itemsIndexed(allLines) { idx, line ->
                         val selected = idx == activeLineIdx
                         Row(
@@ -897,7 +1027,7 @@ fun ExoPlayerScreen(
                                     showSourceDrawer = false; showEpisodeDrawer = false; showToolsDrawer = !showToolsDrawer
                                 }.liquidGlassPill(selected = showToolsDrawer).padding(horizontal = 12.dp),
                                 contentAlignment = Alignment.Center
-                            ) { Text("字幕/片头尾", color = if (showToolsDrawer) CineDeckColors.DeepNight else CineDeckColors.TextPrimary, fontSize = 12.sp) }
+                            ) { Text("音轨/字幕", color = if (showToolsDrawer) CineDeckColors.DeepNight else CineDeckColors.TextPrimary, fontSize = 12.sp) }
                             Box(
                                 modifier = Modifier.height(36.dp).tvFocusClickable(shape = CircleShape) {
                                     speedIdx = (speedIdx + 1) % speeds.size

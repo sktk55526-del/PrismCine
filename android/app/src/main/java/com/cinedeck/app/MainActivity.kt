@@ -6,15 +6,31 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import com.cinedeck.app.bridge.CineDeckRepository
 import com.cinedeck.app.bridge.LanRemoteServer
 import com.cinedeck.app.bridge.TvDeviceProfiler
 import com.cinedeck.app.bridge.UiMovie
 import com.cinedeck.app.bridge.UiPlayLine
 import com.cinedeck.app.player.ExoPlayerScreen
+import com.cinedeck.app.player.IjkPlayerScreen
 import com.cinedeck.app.player.LocalAdFilterProxy
-import com.cinedeck.app.player.MpvPlayerScreen
 import com.cinedeck.app.ui.mobile.MobileAppShell
 import com.cinedeck.app.ui.theme.LiquidGlassConfig
 import com.cinedeck.app.ui.theme.PosterImageLoader
@@ -31,6 +47,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        setTheme(R.style.Theme_PrismCine)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         PosterImageLoader.init(applicationContext)
@@ -45,8 +62,25 @@ class MainActivity : ComponentActivity() {
             var glassOpacity by remember { mutableIntStateOf(repo.glassOpacity) }
             var playingMovie by remember { mutableStateOf<Pair<UiMovie, Int>?>(null) }
             var activeLines by remember { mutableStateOf<List<UiPlayLine>>(emptyList()) }
+            var showSplash by remember { mutableStateOf(true) }
+            var homeDataReady by remember { mutableStateOf(false) }
+            var minSplashElapsed by remember { mutableStateOf(false) }
             val tvNavState = remember { TvNavState() }
             val scope = rememberCoroutineScope()
+
+            // 最少展示 1.2s，等首页片单与海报预加载就绪后再淡出（最长 3.2s 兜底，绝不卡死）
+            LaunchedEffect(Unit) {
+                delay(1200)
+                minSplashElapsed = true
+                delay(2000)
+                showSplash = false
+            }
+            LaunchedEffect(homeDataReady, minSplashElapsed) {
+                if (homeDataReady && minSplashElapsed) {
+                    delay(250)
+                    showSplash = false
+                }
+            }
 
             ProvideLiquidGlass(
                 config = LiquidGlassConfig(
@@ -54,7 +88,8 @@ class MainActivity : ComponentActivity() {
                     lowPowerMode = deviceProfile.lowPowerGlass
                 )
             ) {
-                val playing = playingMovie
+                Box(modifier = Modifier.fillMaxSize()) {
+                    val playing = playingMovie
                 if (playing != null) {
                     val isLive = playing.first.siteKey == "iptv"
                     val initialPos = if (isLive) 0L else repo.getSavedProgressSec(playing.first, playing.second)
@@ -84,12 +119,11 @@ class MainActivity : ComponentActivity() {
                             onBack = { playingMovie = null }
                         )
                     } else {
-                        MpvPlayerScreen(
+                        IjkPlayerScreen(
                             movie = playing.first,
                             episodeIndex = playing.second,
                             lines = activeLines,
                             hwDecode = repo.hwDecode,
-                            skipIntroSec = repo.skipIntroSec,
                             adFilterEnabled = repo.adFilterEnabled,
                             isLive = isLive,
                             initialPositionSec = initialPos,
@@ -124,7 +158,8 @@ class MainActivity : ComponentActivity() {
                                 repo.savePreferences(it, repo.hwDecode)
                             },
                             onPlayMovie = onPlay,
-                            onExitApp = { finish() }
+                            onExitApp = { finish() },
+                            onHomeReady = { homeDataReady = true }
                         )
                     } else {
                         MobileAppShell(
@@ -134,8 +169,55 @@ class MainActivity : ComponentActivity() {
                                 glassOpacity = it
                                 repo.savePreferences(it, repo.hwDecode)
                             },
-                            onPlayMovie = onPlay
+                            onPlayMovie = onPlay,
+                            onHomeReady = { homeDataReady = true }
                         )
+                    }
+                }
+
+                    // 冷启动大图标过渡层：无缝衔接系统原生 Splash，0.65s 后平滑淡出进入首页
+                    AnimatedVisibility(
+                        visible = showSplash,
+                        exit = fadeOut(animationSpec = tween(durationMillis = 380))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.radialGradient(
+                                        colors = listOf(
+                                            Color(0xFF16233D),
+                                            Color(0xFF0B1120),
+                                            Color(0xFF06080F)
+                                        )
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(18.dp)
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_splash_logo),
+                                    contentDescription = "PrismCine",
+                                    modifier = Modifier.size(148.dp)
+                                )
+                                Text(
+                                    text = "PrismCine",
+                                    color = Color(0xFFF8FAFC),
+                                    fontSize = 28.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = 2.sp
+                                )
+                                Text(
+                                    text = "棱镜影视",
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 13.sp,
+                                    letterSpacing = 4.sp
+                                )
+                            }
+                        }
                     }
                 }
             }

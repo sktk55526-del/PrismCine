@@ -15,6 +15,8 @@ sealed class RemoteCommand {
     data class Search(val keyword: String) : RemoteCommand()
     data class Navigate(val tabName: String) : RemoteCommand()
     data class PlayerAction(val action: String) : RemoteCommand() // toggle_pause, seek_fwd, seek_rew, next_ep, back
+    data class PushSubscription(val url: String) : RemoteCommand()
+    data class PushIptv(val url: String) : RemoteCommand()
 }
 
 /**
@@ -76,6 +78,16 @@ object LanRemoteServer {
                         if (act.isNotEmpty()) _commands.tryEmit(RemoteCommand.PlayerAction(act))
                         writeHttp(s, "text/plain; charset=utf-8", "ok")
                     }
+                    path.startsWith("/api/sub") -> {
+                        val u = URLDecoder.decode(path.substringAfter("u=", "").substringBefore("&"), "UTF-8").trim()
+                        if (u.isNotEmpty()) _commands.tryEmit(RemoteCommand.PushSubscription(u))
+                        writeHttp(s, "text/plain; charset=utf-8", "已推送 TVBox 订阅源到电视，正在自动刷新...")
+                    }
+                    path.startsWith("/api/iptv") -> {
+                        val u = URLDecoder.decode(path.substringAfter("u=", "").substringBefore("&"), "UTF-8").trim()
+                        if (u.isNotEmpty()) _commands.tryEmit(RemoteCommand.PushIptv(u))
+                        writeHttp(s, "text/plain; charset=utf-8", "已推送 IPTV 直播源到电视，正在自动更新...")
+                    }
                     else -> writeHttp(s, "text/html; charset=utf-8", MOBILE_HTML)
                 }
             }
@@ -133,6 +145,17 @@ object LanRemoteServer {
             </div>
           </div>
           <div class="card">
+            <h2>推送片源 & 直播源到电视</h2>
+            <div class="row">
+              <input id="subUrl" placeholder="粘贴 TVBox JSON 订阅链接..." />
+              <button class="primary" onclick="pushSub()">推片源</button>
+            </div>
+            <div class="row">
+              <input id="iptvUrl" placeholder="粘贴 IPTV 直播源 (.m3u / .txt)..." />
+              <button onclick="pushIptv()">推直播</button>
+            </div>
+          </div>
+          <div class="card">
             <h2>播放器无线控制</h2>
             <div class="grid">
               <button onclick="act('seek_rew')">⏪ -10s</button>
@@ -148,6 +171,16 @@ object LanRemoteServer {
               const v = document.getElementById('kw').value.trim();
               if(!v) return;
               fetch('/api/search?q='+encodeURIComponent(v)).then(r=>r.text()).then(t=>tip.textContent=t);
+            }
+            function pushSub(){
+              const v = document.getElementById('subUrl').value.trim();
+              if(!v) return;
+              fetch('/api/sub?u='+encodeURIComponent(v)).then(r=>r.text()).then(t=>tip.textContent=t);
+            }
+            function pushIptv(){
+              const v = document.getElementById('iptvUrl').value.trim();
+              if(!v) return;
+              fetch('/api/iptv?u='+encodeURIComponent(v)).then(r=>r.text()).then(t=>tip.textContent=t);
             }
             function nav(t){ fetch('/api/nav?tab='+t).then(()=>tip.textContent='已切换页面：'+t); }
             function act(a){ fetch('/api/player?act='+a).then(()=>tip.textContent='已发送指令：'+a); }

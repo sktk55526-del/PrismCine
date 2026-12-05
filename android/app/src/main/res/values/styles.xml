@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.PrismCine" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#070A12</item>
+        <item name="android:statusBarColor">#070A12</item>
+        <item name="android:navigationBarColor">#070A12</item>
+    </style>
+
+    <style name="Theme.PrismCine.Splash" parent="Theme.PrismCine">
+        <item name="android:windowBackground">@drawable/splash_background</item>
+    </style>
+</resources>

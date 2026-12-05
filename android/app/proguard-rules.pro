@@ -8,8 +8,8 @@
 -keep class uniffi.cinedeck_core.** { *; }
 -keepclassmembers class uniffi.cinedeck_core.** { *; }
 
--keep class is.xyz.mpv.** { *; }
--keepclassmembers class is.xyz.mpv.** { *; }
+-keep class tv.danmaku.ijk.media.player.** { *; }
+-keepclassmembers class tv.danmaku.ijk.media.player.** { *; }
 
 -keep class androidx.media3.** { *; }
 -keepclassmembers class androidx.media3.** { *; }

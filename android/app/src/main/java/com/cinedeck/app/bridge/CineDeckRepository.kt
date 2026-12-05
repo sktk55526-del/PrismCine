@@ -222,11 +222,15 @@ class CineDeckRepository(private val appContext: Context) {
                 }
             }
         }
-        // 2) 如果本地依然无站点，自动导入 APK 内置的开箱纯净源 assets/cinedeck.json
+        // 2) 如果本地无站点，或 APK 升级后内置的 cinedeck.json 有更新（且用户未配私有订阅），自动导入最新开箱纯净源
         runCatching {
-            if (eng.getConfig().sites.isEmpty()) {
-                val bundled = appContext.assets.open("cinedeck.json").bufferedReader().use { it.readText() }
+            val bundled = appContext.assets.open("cinedeck.json").bufferedReader().use { it.readText() }
+            val bundledHash = bundled.hashCode()
+            val savedHash = prefs.getInt("bundled_sources_hash", 0)
+            val currentSites = eng.getConfig().sites
+            if (currentSites.isEmpty() || (subscriptionUrl.isBlank() && bundledHash != savedHash)) {
                 eng.importSubscriptionJson(bundled)
+                prefs.edit().putInt("bundled_sources_hash", bundledHash).apply()
             }
         }
         val merged = mutableListOf<UiMovie>()
@@ -698,7 +702,7 @@ class CineDeckRepository(private val appContext: Context) {
                             category = board,
                             quality = "★ $rate",
                             pingMs = 32,
-                            description = "豆瓣 $board 精选推荐（评分 $rate），点击后自动由 Rust 并发聚合全网 15 个直链片源播放。",
+                            description = "豆瓣 $board 精选推荐 · 评分 $rate",
                             accentHex = palette[i % palette.size],
                             episodeCount = 1
                         )
@@ -801,7 +805,7 @@ class CineDeckRepository(private val appContext: Context) {
             return@withContext Result.failure(IllegalArgumentException("请输入以 http:// 或 https:// 开头的 TVBox 订阅链接"))
         }
         subscriptionUrl = cleaned
-        val eng = engine ?: return@withContext Result.failure(IllegalStateException("Rust 引擎未就绪"))
+        val eng = engine ?: return@withContext Result.failure(IllegalStateException("片源服务初始化中，请稍后再试"))
         runCatching {
             val sites = eng.loadSubscription(cleaned)
             sites.count { it.healthy }
@@ -809,12 +813,65 @@ class CineDeckRepository(private val appContext: Context) {
     }
 
     suspend fun refreshFromLatestSavedUrl(): Result<Int> = withContext(Dispatchers.IO) {
-        val eng = engine ?: return@withContext Result.failure(IllegalStateException("Rust 引擎未就绪"))
+        val eng = engine ?: return@withContext Result.failure(IllegalStateException("片源服务初始化中，请稍后再试"))
         val latest = runCatching { eng.getConfig().subscriptionUrl }.getOrDefault(subscriptionUrl)
         if (latest.isBlank()) {
-            return@withContext Result.failure(IllegalStateException("尚未配置 TVBox 订阅链接"))
+            return@withContext syncCloudDailySources(force = true)
         }
         syncSubscription(latest)
+    }
+
+    /**
+     * 每天自动从 GitHub 仓库拉取 GitHub Actions 定时测活维护好的最新 sources/cinedeck.json
+     * （自带 jsDelivr / ghfast 国内高速镜像回退，免重装 App 永久保持片源新鲜）
+     */
+    suspend fun syncCloudDailySources(force: Boolean = false): Result<Int> = withContext(Dispatchers.IO) {
+        val eng = engine ?: return@withContext Result.failure(IllegalStateException("片源服务初始化中，请稍后再试"))
+        // 如果用户自己配了私有订阅地址且非强制刷新，不覆盖用户自定义源
+        if (!force && subscriptionUrl.isNotBlank()) {
+            return@withContext Result.success(getConfiguredSites().size)
+        }
+        val now = System.currentTimeMillis()
+        val lastSync = prefs.getLong("last_cloud_source_sync_ms", 0L)
+        if (!force && now - lastSync < 12L * 3600L * 1000L) {
+            return@withContext Result.success(getConfiguredSites().size)
+        }
+        val mirrors = listOf(
+            "https://cdn.jsdelivr.net/gh/sktk55526-del/PrismCine@main/sources/cinedeck.json",
+            "https://ghfast.top/https://raw.githubusercontent.com/sktk55526-del/PrismCine/main/sources/cinedeck.json",
+            "https://raw.githubusercontent.com/sktk55526-del/PrismCine/main/sources/cinedeck.json"
+        )
+        val localCount = getConfiguredSites().size
+        for (url in mirrors) {
+            val raw = runCatching {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", "PrismCine/1.0")
+                    .build()
+                doubanClient.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+                }
+            }.getOrDefault("")
+            if (raw.contains("\"sites\"") && raw.contains("\"api\"")) {
+                val remoteCount = Regex("\"api\"\\s*:\\s*\"http").findAll(raw).count()
+                // 静默同步时，不把新装 APK 的更多本地内置源降级回更少的旧云端源
+                if (!force && remoteCount < localCount) {
+                    continue
+                }
+                val count = runCatching {
+                    eng.importSubscriptionJson(raw).count { it.healthy }
+                }.getOrDefault(0)
+                if (count > 0) {
+                    prefs.edit().putLong("last_cloud_source_sync_ms", now).apply()
+                    pageCache.clear()
+                    detailCache.clear()
+                    crossSiteLinesCache.clear()
+                    cachedCategories = null
+                    return@withContext Result.success(count)
+                }
+            }
+        }
+        Result.failure(IllegalStateException("云端片源同步暂不可用，继续使用本地内置片源"))
     }
 
     fun getLocalLanUrl(): String {

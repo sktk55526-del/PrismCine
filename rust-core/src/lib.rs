@@ -386,4 +386,23 @@ mod tests {
         assert!(fav_added);
         assert_eq!(engine.get_favorites().expect("favs").len(), 1);
     }
+
+    #[test]
+    fn parses_tvbox_json_with_trailing_commas_and_broken_sibling_sections() {
+        let dirty = r#"
+        {
+          // 常见手写 TVBox 尾逗号 + 其他区块语法损坏
+          "sites": [
+            {"key":"ok1","name":"直连站1","type":1,"api":"https://a.example/api.php/provide/vod/",},
+            {"key":"jar1","name":"爬虫站","type":3,"api":"csp_Test"},
+            {"key":"ok2","name":"直连站2","type":"1","api":"https://b.example/api.php/provide/vod/"},
+          ],
+          "lives": [ broken_unquoted_token ]
+        }
+        "#;
+        let sites = config::parse_subscription_json(dirty).expect("resilient parse");
+        assert_eq!(sites.len(), 2);
+        assert_eq!(sites[0].key, "ok1");
+        assert_eq!(sites[1].key, "ok2");
+    }
 }

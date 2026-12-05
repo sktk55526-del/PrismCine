@@ -20,6 +20,12 @@ data class IptvChannel(
     val logoUrl: String? = null
 )
 
+data class IptvSourcePreset(
+    val id: String,
+    val label: String,
+    val urls: List<String>
+)
+
 /**
  * 借鉴 FongMi/TV 与 LibreTV 的电视直播 / IPTV 解析模块：
  * - 支持标准 #EXTM3U / #EXTINF 格式（提取 group-title、tvg-logo）
@@ -33,13 +39,57 @@ object IptvRepository {
         .followRedirects(true)
         .build()
 
-    @Volatile
-    private var cachedUrl: String? = null
-
-    @Volatile
-    private var cachedChannels: List<IptvChannel>? = null
+    private val channelCache = ConcurrentHashMap<String, List<IptvChannel>>()
 
     private val epgCache = ConcurrentHashMap<String, String>()
+
+    val builtInPresets: List<IptvSourcePreset> = listOf(
+        IptvSourcePreset(
+            id = "ipv4_fast",
+            label = "央视卫视 IPv4 极速源",
+            urls = listOf(
+                "https://live.zbds.top/tv/iptv4.m3u",
+                "https://cdn.jsdelivr.net/gh/sktk55526-del/PrismCine@main/sources/live.m3u",
+                "https://ghfast.top/https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv4/result.m3u",
+                "https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv4/result.m3u"
+            )
+        ),
+        IptvSourcePreset(
+            id = "guovin_ipv4",
+            label = "Guovin 测速 IPv4",
+            urls = listOf(
+                "https://ghfast.top/https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv4/result.m3u",
+                "https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv4/result.m3u"
+            )
+        ),
+        IptvSourcePreset(
+            id = "huya_movie",
+            label = "虎牙 24H 电影轮播",
+            urls = listOf("https://sub.ottiptv.cc/huyayqk.m3u")
+        ),
+        IptvSourcePreset(
+            id = "douyu_movie",
+            label = "斗鱼 24H 电影轮播",
+            urls = listOf("https://sub.ottiptv.cc/douyuyqk.m3u")
+        ),
+        IptvSourcePreset(
+            id = "youhun_all",
+            label = "游魂综合直播源",
+            urls = listOf("https://www.iyouhun.com/tv/zb")
+        )
+    )
+
+    fun getSelectedPresetId(context: Context): String {
+        val prefs = context.getSharedPreferences("prismcine_prefs", Context.MODE_PRIVATE)
+        return prefs.getString("iptv_preset_id", "ipv4_fast") ?: "ipv4_fast"
+    }
+
+    fun saveSelectedPresetId(context: Context, presetId: String) {
+        context.getSharedPreferences("prismcine_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putString("iptv_preset_id", presetId)
+            .apply()
+    }
 
     fun getFavoriteChannelNames(context: Context): Set<String> {
         val prefs = context.getSharedPreferences("prismcine_prefs", Context.MODE_PRIVATE)
@@ -112,30 +162,33 @@ object IptvRepository {
         IptvChannel("江苏卫视 (公开源)", "卫视", "http://39.134.115.163:8080/PLTV/88888910/224/3221225669/index.m3u8")
     )
 
-    suspend fun loadChannels(customM3uUrl: String): List<IptvChannel> = withContext(Dispatchers.IO) {
+    suspend fun loadChannels(customM3uUrl: String, presetId: String = "ipv4_fast"): List<IptvChannel> = withContext(Dispatchers.IO) {
         val url = customM3uUrl.trim()
-        if (url.isBlank()) return@withContext defaultChannels
-        if (cachedUrl == url && !cachedChannels.isNullOrEmpty()) {
-            return@withContext cachedChannels!!
+        val candidateUrls = when {
+            presetId == "custom" && url.isNotBlank() -> listOf(url)
+            else -> builtInPresets.find { it.id == presetId }?.urls
+                ?: builtInPresets.first().urls
         }
-        val parsed = runCatching {
-            val req = Request.Builder()
-                .url(url)
-                .header("User-Agent", "Mozilla/5.0 PrismCine-IPTV/1.0")
-                .build()
-            httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) emptyList()
-                else parsePlaylist(resp.body?.string().orEmpty())
-            }
-        }.getOrDefault(emptyList())
+        val cacheKey = if (presetId == "custom" && url.isNotBlank()) "custom:$url" else presetId
+        channelCache[cacheKey]?.takeIf { it.isNotEmpty() }?.let { return@withContext it }
 
-        if (parsed.isNotEmpty()) {
-            cachedUrl = url
-            cachedChannels = parsed
-            parsed
-        } else {
-            defaultChannels
+        for (target in candidateUrls) {
+            val parsed = runCatching {
+                val req = Request.Builder()
+                    .url(target)
+                    .header("User-Agent", "Mozilla/5.0 PrismCine-IPTV/1.0")
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) emptyList()
+                    else parsePlaylist(resp.body?.string().orEmpty())
+                }
+            }.getOrDefault(emptyList())
+            if (parsed.isNotEmpty()) {
+                channelCache[cacheKey] = parsed
+                return@withContext parsed
+            }
         }
+        defaultChannels
     }
 
     fun parsePlaylist(raw: String): List<IptvChannel> {

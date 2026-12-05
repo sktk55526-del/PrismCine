@@ -1,8 +1,8 @@
-name: Auto Sync CineDeck Sources
+name: Daily Auto Sync PrismCine Sources & Live IPTV
 
 on:
   schedule:
-    # 每天北京时间早上 06:00 自动拉取并清洗测速一次
+    # 每天北京时间早上 06:00 自动拉取、清洗、真实验活全部上游源与直播源
     - cron: "0 22 * * *"
   workflow_dispatch:
 
@@ -15,13 +15,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Run cinedeck-sync
+      - name: Run PrismCine source verifier (Top 30)
         working-directory: rust-core
         run: cargo run --release --bin cinedeck-sync -- ../sources/upstream.txt ../sources/cinedeck.json
-      - name: Commit updated cinedeck.json
+      - name: Sync bundled Android assets
+        run: cp sources/cinedeck.json android/app/src/main/assets/cinedeck.json
+      - name: Sync live IPTV playlist (IPv4 priority)
+        run: |
+          curl -fsSL --max-time 20 "https://live.zbds.top/tv/iptv4.m3u" -o sources/live.m3u \
+            || curl -fsSL --max-time 20 "https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv4/result.m3u" -o sources/live.m3u \
+            || curl -fsSL --max-time 20 "https://raw.githubusercontent.com/DreamEditor/wang-tv-subs/main/live.m3u" -o sources/live.m3u \
+            || true
+      - name: Commit updated sources
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add sources/cinedeck.json
-          git diff --cached --quiet || git commit -m "chore: auto sync clean cinedeck sources"
+          git add sources/cinedeck.json sources/live.m3u android/app/src/main/assets/cinedeck.json
+          git diff --cached --quiet || git commit -m "chore: daily auto sync verified PrismCine sources"
           git push

@@ -37,6 +37,8 @@ fn is_nsfw_or_junk(name: &str, sample_title: &str) -> bool {
         "内射", "巨乳", "丝袜", "群p", "肉体", "美穴", "中出", "奶头", "骚穴", "下海",
         "辣椒", "沙鱼", "玉兔", "森林", "155", "鸡坤", "滴滴", "大奶", "乐播", "奥斯卡",
         "嘿嘿", "破她处", "杏吧", "一本道", "caribbean", "heyzo", "色色", "福利", "伦理",
+        "奶香", "跳蛋", "口交", "漏出", "露出", "调教", "少妇", "人妻", "熟女", "自慰",
+        "逼里", "腥期", "成人", "情色", "av在线", "精品 采集", "黄瓜", "草莓", "香蕉",
     ];
     blocked.iter().any(|kw| combined.contains(kw))
 }
@@ -198,13 +200,14 @@ async fn main() {
 
     verified.sort_by_key(|s| s.latency_ms);
 
-    // Deduplicate mirror sites returning the exact same latest title, keep fastest Top 15
+    // Deduplicate mirror sites returning the exact same latest title or same cleaned name, keep fastest Top 30
     let mut seen_titles: HashSet<String> = HashSet::new();
+    let mut seen_names: HashSet<String> = HashSet::new();
     let mut curated: Vec<CleanSite> = Vec::new();
     for s in verified {
-        if seen_titles.insert(s.sample_title.clone()) {
+        if seen_titles.insert(s.sample_title.clone()) && seen_names.insert(s.name.to_ascii_lowercase()) {
             curated.push(s);
-            if curated.len() >= 15 {
+            if curated.len() >= 30 {
                 break;
             }
         }

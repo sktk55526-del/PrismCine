@@ -1,6 +1,11 @@
 package com.cinedeck.app.ui.tv
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -52,6 +57,7 @@ import com.cinedeck.app.bridge.UiPlayLine
 import com.cinedeck.app.ui.theme.CineDeckColors
 import com.cinedeck.app.ui.theme.CinePosterImage
 import com.cinedeck.app.ui.theme.PosterImageLoader
+import com.cinedeck.app.ui.theme.QrCodeImage
 import com.cinedeck.app.ui.theme.liquidGlassPill
 import com.cinedeck.app.ui.theme.liquidGlassSurface
 import com.cinedeck.app.ui.theme.tvFocusClickable
@@ -123,14 +129,15 @@ fun TvAppShell(
     glassOpacity: Int,
     onGlassOpacityChange: (Int) -> Unit,
     onPlayMovie: (UiMovie, Int) -> Unit,
-    onExitApp: () -> Unit = {}
+    onExitApp: () -> Unit = {},
+    onHomeReady: () -> Unit = {}
 ) {
     val activeTab = navState.activeTab
     var movies by remember { mutableStateOf<List<UiMovie>>(emptyList()) }
     var searchQuery by remember { mutableStateOf("") }
     var searchResults by remember { mutableStateOf<List<UiMovie>>(emptyList()) }
     var isSearching by remember { mutableStateOf(false) }
-    var searchHint by remember { mutableStateOf("输入片名或点热门词，Rust 并发检索全部 15 个站点") }
+    var searchHint by remember { mutableStateOf("输入片名或点击热搜词，一键全站搜片") }
     var categories by remember { mutableStateOf(listOf(UiCategory(null, "全部"))) }
     var selectedGroup by remember { mutableStateOf("全部") }
     // null 表示当前大类下的“全部”（展示该大类所有子分类汇总）；非 null 表示选了第二排具体子分类
@@ -148,14 +155,22 @@ fun TvAppShell(
     var useExoPlayer by remember { mutableStateOf(repo.useExoPlayer) }
     var homeBoard by remember { mutableStateOf("豆瓣热门") }
     var siteLatestMovies by remember { mutableStateOf<List<UiMovie>>(emptyList()) }
+    val context = LocalContext.current
+    var iptvPresetId by remember {
+        mutableStateOf(
+            if (repo.iptvM3uUrl.isNotBlank()) "custom" else IptvRepository.getSelectedPresetId(context)
+        )
+    }
+    var iptvLoading by remember { mutableStateOf(false) }
     var iptvChannels by remember { mutableStateOf<List<IptvChannel>>(IptvRepository.defaultChannels) }
     var availableUpdate by remember { mutableStateOf<ReleaseUpdateInfo?>(null) }
     var updateDownloadProgress by remember { mutableIntStateOf(-1) }
     var updateDialogError by remember { mutableStateOf<String?>(null) }
+    var expandedQrUrl by remember { mutableStateOf<String?>(null) }
+    var reloadTick by remember { mutableIntStateOf(0) }
     var showExitToast by remember { mutableStateOf(false) }
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
 
     fun triggerSearch(kw: String) {
         val cleaned = kw.trim()
@@ -163,7 +178,7 @@ fun TvAppShell(
         if (cleaned.isNotEmpty()) {
             scope.launch {
                 isSearching = true
-                searchHint = "Rust 正在并发检索全部站点..."
+                searchHint = "正在全站搜索中..."
                 val start = System.currentTimeMillis()
                 val hits = repo.searchAll(cleaned)
                 val elapsed = System.currentTimeMillis() - start
@@ -187,14 +202,34 @@ fun TvAppShell(
                     val target = TvTab.entries.find { it.name.equals(cmd.tabName, ignoreCase = true) }
                     if (target != null) navState.navigateTo(target)
                 }
+                is RemoteCommand.PushSubscription -> {
+                    scope.launch {
+                        repo.syncSubscription(cmd.url).onSuccess {
+                            reloadTick++
+                        }
+                    }
+                }
+                is RemoteCommand.PushIptv -> {
+                    repo.saveIptvM3uUrl(cmd.url)
+                    val targetPreset = if (cmd.url.isNotBlank()) "custom" else "ipv4_fast"
+                    iptvPresetId = targetPreset
+                    IptvRepository.saveSelectedPresetId(context, targetPreset)
+                    scope.launch {
+                        iptvLoading = true
+                        iptvChannels = IptvRepository.loadChannels(cmd.url, targetPreset)
+                        iptvLoading = false
+                    }
+                }
                 else -> Unit
             }
         }
     }
 
-    // 遥控器返回键逐层回退：详情 -> 上一页 -> 首页 -> 再按一次退出到桌面
+    // 遥控器返回键逐层回退：先关放大二维码弹窗 -> 详情 -> 上一页 -> 首页 -> 再按一次退出到桌面
     BackHandler(enabled = true) {
-        if (!navState.popBack()) {
+        if (expandedQrUrl != null) {
+            expandedQrUrl = null
+        } else if (!navState.popBack()) {
             val now = System.currentTimeMillis()
             if (now - lastBackPressMs < 2000L) {
                 onExitApp()
@@ -243,16 +278,23 @@ fun TvAppShell(
             val doubanHot = if (homeBoard != "站内最新") repo.loadDoubanHot(homeBoard) else emptyList()
             movies = if (doubanHot.isNotEmpty()) doubanHot else filtered
             PosterImageLoader.prefetch(context, movies.map { it.posterUrl }, maxCount = 24)
+            onHomeReady()
 
             categories = repo.loadCategories()
             historyMovies = repo.loadWatchHistory()
             favoriteMovies = repo.loadFavorites()
-            iptvChannels = IptvRepository.loadChannels(repo.iptvM3uUrl)
+            iptvChannels = IptvRepository.loadChannels(repo.iptvM3uUrl, iptvPresetId)
         }
+    }
+
+    LaunchedEffect(reloadTick) {
+        if (reloadTick > 0) reloadAllData()
     }
 
     LaunchedEffect(Unit) {
         reloadAllData()
+        // 后台静默同步 GitHub 每日自动维护的最新片源（免重装自动热更）
+        repo.syncCloudDailySources(force = false)
         // 启动 2 秒后后台静默检测 GitHub / 云端 OTA 更新
         if (repo.updateFeedUrl.isNotBlank()) {
             delay(2000)
@@ -271,11 +313,7 @@ fun TvAppShell(
         }
     }
 
-    LaunchedEffect(libraryMovies.size, selectedGroup, selectedSubCategory?.id) {
-        if (libraryMovies.isNotEmpty()) {
-            PosterImageLoader.prefetch(context, libraryMovies.map { it.posterUrl }, maxCount = 24)
-        }
-    }
+    // 片库不盲目后台预加载，把 100% 网络通道留给当前屏幕上肉眼可见的海报优先出图
 
     val heroMovie = movies.getOrNull(navState.focusedIndex) ?: movies.firstOrNull()
     val ambientColor = Color(heroMovie?.accentHex ?: 0xFFD47234)
@@ -391,6 +429,18 @@ fun TvAppShell(
 
                 TvTab.Live -> TvLiveContent(
                     channels = iptvChannels,
+                    selectedPresetId = iptvPresetId,
+                    hasCustomUrl = repo.iptvM3uUrl.isNotBlank(),
+                    isSwitchingSource = iptvLoading,
+                    onSelectPreset = { newPreset ->
+                        iptvPresetId = newPreset
+                        IptvRepository.saveSelectedPresetId(context, newPreset)
+                        scope.launch {
+                            iptvLoading = true
+                            iptvChannels = IptvRepository.loadChannels(repo.iptvM3uUrl, newPreset)
+                            iptvLoading = false
+                        }
+                    },
                     onPlayChannel = { groupChannels, idx ->
                         val ch = groupChannels[idx]
                         val liveEpisodes = groupChannels.mapIndexed { i, item ->
@@ -500,6 +550,8 @@ fun TvAppShell(
                     searchHint = searchHint,
                     results = searchResults,
                     searchHistory = repo.getSearchHistory(),
+                    lanRemoteUrl = repo.getLanRemoteUrl(),
+                    onExpandQr = { expandedQrUrl = it },
                     onClearHistory = {
                         repo.clearSearchHistory()
                         searchHint = "已清空搜索历史"
@@ -572,8 +624,13 @@ fun TvAppShell(
                     },
                     onSaveIptvUrl = { newUrl ->
                         repo.saveIptvM3uUrl(newUrl)
+                        val targetPreset = if (newUrl.isNotBlank()) "custom" else "ipv4_fast"
+                        iptvPresetId = targetPreset
+                        IptvRepository.saveSelectedPresetId(context, targetPreset)
                         scope.launch {
-                            iptvChannels = IptvRepository.loadChannels(newUrl)
+                            iptvLoading = true
+                            iptvChannels = IptvRepository.loadChannels(newUrl, targetPreset)
+                            iptvLoading = false
                         }
                     },
                     onUpdateFound = { info ->
@@ -581,6 +638,7 @@ fun TvAppShell(
                         updateDownloadProgress = -1
                         availableUpdate = info
                     },
+                    onExpandQr = { expandedQrUrl = it },
                     onRefreshFeed = { reloadAllData() }
                 )
             }
@@ -603,6 +661,40 @@ fun TvAppShell(
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium
                 )
+            }
+        }
+
+        // 超大高清二维码放大弹窗（客厅 3~4 米外手机一扫秒识别）
+        expandedQrUrl?.let { qrUrl ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.72f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier
+                        .width(380.dp)
+                        .liquidGlassSurface(RoundedCornerShape(30.dp), elevated = true)
+                        .padding(26.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text("手机扫码无线遥控 & 搜片", color = CineDeckColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    QrCodeImage(content = qrUrl, size = 240.dp)
+                    Text(qrUrl, color = Color(0xFF7DD3FC), fontSize = 13.sp, fontFamily = FontFamily.Monospace)
+                    Text("同一 Wi-Fi 下微信或相机扫码，手机打字发给电视搜索", color = CineDeckColors.TextSecondary, fontSize = 12.sp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp)
+                            .tvFocusClickable(shape = CircleShape) { expandedQrUrl = null }
+                            .liquidGlassPill(selected = true),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("关闭（或按返回键）", color = CineDeckColors.DeepNight, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
             }
         }
 
@@ -961,6 +1053,13 @@ private fun TvLibraryContent(
         }
     }
 
+    // 当海报网格向下滚动离开顶部第一排时，自动丝滑折叠「年份 + 子分类」两排筛选栏，腾出更多海报视野
+    val showFilterRows by remember {
+        derivedStateOf {
+            gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset <= 24
+        }
+    }
+
     // 滚动到接近底部时自动无缝加载下一页
     val shouldLoadMore by remember(movies.size) {
         derivedStateOf {
@@ -1008,6 +1107,20 @@ private fun TvLibraryContent(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (!showFilterRows) {
+                    val activeFilterHint = buildList {
+                        if (selectedYear != "全部年份") add(selectedYear)
+                        selectedSubCategory?.name?.let { add(it) }
+                    }.joinToString(" · ")
+                    if (activeFilterHint.isNotEmpty()) {
+                        Text(
+                            text = activeFilterHint,
+                            color = Color(0xFF7DD3FC),
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .height(30.dp)
@@ -1029,68 +1142,76 @@ private fun TvLibraryContent(
             }
         }
 
-        // 年份快捷筛选条
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+        // 年份快捷筛选条 + 第二排子分类（向下逛海报时自动丝滑折叠收起，回到顶部自动展开）
+        AnimatedVisibility(
+            visible = showFilterRows,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
         ) {
-            items(yearOptions) { yr ->
-                val active = yr == selectedYear
-                Box(
-                    modifier = Modifier
-                        .height(26.dp)
-                        .tvFocusClickable(shape = CircleShape) { selectedYear = yr }
-                        .liquidGlassPill(selected = active)
-                        .padding(horizontal = 12.dp),
-                    contentAlignment = Alignment.Center
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
                 ) {
-                    Text(
-                        yr,
-                        color = if (active) CineDeckColors.DeepNight else CineDeckColors.TextSecondary,
-                        fontSize = 11.sp
-                    )
-                }
-            }
-        }
-
-        // 第二排：默认选中「全部」（展示该大类全部片源），点具体子分类才细化筛选
-        if (selectedGroup != "全部" && visibleSubCategories.isNotEmpty()) {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
-            ) {
-                item {
-                    val allSubActive = selectedSubCategory == null
-                    Box(
-                        modifier = Modifier
-                            .height(28.dp)
-                            .tvFocusClickable(shape = CircleShape) { onSelectSubCategory(null) }
-                            .liquidGlassPill(selected = allSubActive)
-                            .padding(horizontal = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            "全部$selectedGroup",
-                            color = if (allSubActive) CineDeckColors.DeepNight else CineDeckColors.TextSecondary,
-                            fontSize = 11.sp
-                        )
+                    items(yearOptions) { yr ->
+                        val active = yr == selectedYear
+                        Box(
+                            modifier = Modifier
+                                .height(26.dp)
+                                .tvFocusClickable(shape = CircleShape) { selectedYear = yr }
+                                .liquidGlassPill(selected = active)
+                                .padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                yr,
+                                color = if (active) CineDeckColors.DeepNight else CineDeckColors.TextSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
                     }
                 }
-                items(visibleSubCategories) { sub ->
-                    val active = sub.id == selectedSubCategory?.id
-                    Box(
-                        modifier = Modifier
-                            .height(28.dp)
-                            .tvFocusClickable(shape = CircleShape) { onSelectSubCategory(sub) }
-                            .liquidGlassPill(selected = active)
-                            .padding(horizontal = 12.dp),
-                        contentAlignment = Alignment.Center
+
+                // 第二排：默认选中「全部」（展示该大类全部片源），点具体子分类才细化筛选
+                if (selectedGroup != "全部" && visibleSubCategories.isNotEmpty()) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
                     ) {
-                        Text(
-                            sub.name,
-                            color = if (active) CineDeckColors.DeepNight else CineDeckColors.TextSecondary,
-                            fontSize = 11.sp
-                        )
+                        item {
+                            val allSubActive = selectedSubCategory == null
+                            Box(
+                                modifier = Modifier
+                                    .height(28.dp)
+                                    .tvFocusClickable(shape = CircleShape) { onSelectSubCategory(null) }
+                                    .liquidGlassPill(selected = allSubActive)
+                                    .padding(horizontal = 12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    "全部$selectedGroup",
+                                    color = if (allSubActive) CineDeckColors.DeepNight else CineDeckColors.TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                        items(visibleSubCategories) { sub ->
+                            val active = sub.id == selectedSubCategory?.id
+                            Box(
+                                modifier = Modifier
+                                    .height(28.dp)
+                                    .tvFocusClickable(shape = CircleShape) { onSelectSubCategory(sub) }
+                                    .liquidGlassPill(selected = active)
+                                    .padding(horizontal = 12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    sub.name,
+                                    color = if (active) CineDeckColors.DeepNight else CineDeckColors.TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1142,6 +1263,8 @@ private fun TvSearchContent(
     searchHint: String,
     results: List<UiMovie>,
     searchHistory: List<String>,
+    lanRemoteUrl: String,
+    onExpandQr: (String) -> Unit,
     onClearHistory: () -> Unit,
     onSubmitSearch: (String) -> Unit,
     onOpenDetail: (UiMovie) -> Unit
@@ -1149,8 +1272,8 @@ private fun TvSearchContent(
     val hotKeywords = listOf("三体", "沙丘", "庆余年", "柯南", "海贼王", "凡人修仙传")
     var localHistory by remember(searchHistory) { mutableStateOf(searchHistory) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxSize()) {
-        // 搜索栏 + 搜索按钮
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize()) {
+        // 搜索栏 + 搜索按钮 + 手机扫码搜片二维码
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1159,7 +1282,7 @@ private fun TvSearchContent(
             OutlinedTextField(
                 value = query,
                 onValueChange = onQueryChange,
-                placeholder = { Text("输入片名或演员，Rust 全站并发搜索", color = CineDeckColors.TextMuted, fontSize = 13.sp) },
+                placeholder = { Text("输入片名或右侧手机扫码打字搜片", color = CineDeckColors.TextMuted, fontSize = 13.sp) },
                 singleLine = true,
                 shape = CircleShape,
                 colors = OutlinedTextFieldDefaults.colors(
@@ -1185,6 +1308,20 @@ private fun TvSearchContent(
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium
                 )
+            }
+            Row(
+                modifier = Modifier
+                    .tvFocusClickable(shape = RoundedCornerShape(18.dp)) { onExpandQr(lanRemoteUrl) }
+                    .liquidGlassSurface(RoundedCornerShape(18.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                QrCodeImage(content = lanRemoteUrl, size = 54.dp)
+                Column {
+                    Text("手机扫码搜片", color = CineDeckColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    Text("按 OK 放大扫码", color = Color(0xFF7DD3FC), fontSize = 10.sp)
+                }
             }
         }
 
@@ -1553,7 +1690,7 @@ private fun TvHistoryContent(
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("继续观看（${historyMovies.size}）", color = CineDeckColors.TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
             if (historyMovies.isEmpty()) {
-                Text("暂无观看记录，播放任意影片后会自动保存在本地 SQLite", color = CineDeckColors.TextMuted, fontSize = 12.sp)
+                Text("暂无观看记录，播放任意影片后会自动保存续播进度", color = CineDeckColors.TextMuted, fontSize = 12.sp)
             } else {
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -1630,6 +1767,10 @@ private fun TvHistoryContent(
 @Composable
 private fun TvLiveContent(
     channels: List<IptvChannel>,
+    selectedPresetId: String,
+    hasCustomUrl: Boolean,
+    isSwitchingSource: Boolean,
+    onSelectPreset: (String) -> Unit,
     onPlayChannel: (List<IptvChannel>, Int) -> Unit
 ) {
     val context = LocalContext.current
@@ -1665,7 +1806,71 @@ private fun TvLiveContent(
         }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize()) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
+        // 直播源一键切换栏（内置 IPv4 极速源 + 虎牙/斗鱼 24H 电影轮播 + 游魂综合 + 自定义）
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                if (isSwitchingSource) "切换中..." else "直播源",
+                color = Color(0xFF7DD3FC),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
+            )
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                items(IptvRepository.builtInPresets) { preset ->
+                    val active = preset.id == selectedPresetId
+                    Box(
+                        modifier = Modifier
+                            .height(30.dp)
+                            .tvFocusClickable(shape = CircleShape) { onSelectPreset(preset.id) }
+                            .liquidGlassPill(selected = active)
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            preset.label,
+                            color = if (active) CineDeckColors.DeepNight else CineDeckColors.TextSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                    }
+                }
+                if (hasCustomUrl) {
+                    item {
+                        val active = selectedPresetId == "custom"
+                        Box(
+                            modifier = Modifier
+                                .height(30.dp)
+                                .tvFocusClickable(shape = CircleShape) { onSelectPreset("custom") }
+                                .liquidGlassPill(selected = active)
+                                .padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "自定义直播源",
+                                color = if (active) CineDeckColors.DeepNight else CineDeckColors.TextSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                        }
+                    }
+                }
+            }
+            Text(
+                "${channels.size} 个频道",
+                color = CineDeckColors.TextMuted,
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace
+            )
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1793,6 +1998,7 @@ private fun TvSettingsContent(
     onCycleSkipIntro: () -> Unit,
     onSaveIptvUrl: (String) -> Unit,
     onUpdateFound: (ReleaseUpdateInfo) -> Unit,
+    onExpandQr: (String) -> Unit,
     onRefreshFeed: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -1872,7 +2078,11 @@ private fun TvSettingsContent(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("切换主力片源站（共 ${sites.size} 个）", color = CineDeckColors.TextSecondary, fontSize = 12.sp)
+                Text(
+                    if (sites.size > 4) "切换主力片源站（共 ${sites.size} 个 · 左右滑动）" else "切换主力片源站（共 ${sites.size} 个）",
+                    color = CineDeckColors.TextSecondary,
+                    fontSize = 12.sp
+                )
                 Box(
                     modifier = Modifier
                         .height(28.dp)
@@ -1936,6 +2146,27 @@ private fun TvSettingsContent(
                     }
                 }
             }
+
+            // 手机扫码无线遥控 & 搜片二维码卡片（同一 Wi-Fi 下手机一扫秒连，按 OK 放大）
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+                    .tvFocusClickable(shape = RoundedCornerShape(18.dp), focusScale = 1.03f) { onExpandQr(lanRemoteUrl) }
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color.White.copy(alpha = 0.05f))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                QrCodeImage(content = lanRemoteUrl, size = 86.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("手机扫码无线遥控 & 搜片（按 OK 放大）", color = CineDeckColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text("微信或相机扫码，手机打字搜片、切页面、控播放", color = CineDeckColors.TextSecondary, fontSize = 11.sp)
+                    Text(lanRemoteUrl, color = Color(0xFF7DD3FC), fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                }
+            }
         }
 
         // 右侧：外观、MPV 引擎与缓存管理
@@ -1972,7 +2203,7 @@ private fun TvSettingsContent(
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("iOS 27 液态玻璃通透度", color = CineDeckColors.TextPrimary, fontSize = 13.sp)
+                    Text("液态玻璃通透度", color = CineDeckColors.TextPrimary, fontSize = 13.sp)
                     Text("${glassOpacity}%", color = CineDeckColors.TextSecondary, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
                 }
                 Slider(
@@ -1984,14 +2215,14 @@ private fun TvSettingsContent(
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column {
-                    Text("播放器内核（双核切换）", color = CineDeckColors.TextPrimary, fontSize = 13.sp)
-                    Text("ExoPlayer 原生硬解原色不偏蓝、0 卡顿（推荐）", color = CineDeckColors.TextMuted, fontSize = 11.sp)
+                    Text("播放器内核（双核全能）", color = CineDeckColors.TextPrimary, fontSize = 13.sp)
+                    Text("ExoPlayer 原色极速（推荐） · IJK 专治奇葩直播/老格式", color = CineDeckColors.TextMuted, fontSize = 11.sp)
                 }
                 Box(
                     modifier = Modifier.height(34.dp).tvFocusClickable(shape = CircleShape) { onTogglePlayerCore() }.liquidGlassPill(selected = useExoPlayer).padding(horizontal = 16.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(if (useExoPlayer) "ExoPlayer" else "MPV", color = if (useExoPlayer) CineDeckColors.DeepNight else CineDeckColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text(if (useExoPlayer) "ExoPlayer" else "IJKPlayer", color = if (useExoPlayer) CineDeckColors.DeepNight else CineDeckColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 }
             }
 
@@ -2008,16 +2239,18 @@ private fun TvSettingsContent(
                 }
             }
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column {
-                    Text("MPV 硬件解码 (MediaCodec)", color = CineDeckColors.TextPrimary, fontSize = 13.sp)
-                    Text("降低电视盒子 CPU 负载，流畅播 4K", color = CineDeckColors.TextMuted, fontSize = 11.sp)
-                }
-                Box(
-                    modifier = Modifier.height(34.dp).tvFocusClickable(shape = CircleShape) { onToggleHwDecode() }.liquidGlassPill(selected = hwDecode).padding(horizontal = 16.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(if (hwDecode) "已开启" else "已关闭", color = if (hwDecode) CineDeckColors.DeepNight else CineDeckColors.TextPrimary, fontSize = 12.sp)
+            if (!useExoPlayer) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column {
+                        Text("IJK 硬件解码", color = CineDeckColors.TextPrimary, fontSize = 13.sp)
+                        Text("仅在使用 IJKPlayer 时生效，关闭则走软解兜底", color = CineDeckColors.TextMuted, fontSize = 11.sp)
+                    }
+                    Box(
+                        modifier = Modifier.height(34.dp).tvFocusClickable(shape = CircleShape) { onToggleHwDecode() }.liquidGlassPill(selected = hwDecode).padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(if (hwDecode) "已开启" else "已关闭", color = if (hwDecode) CineDeckColors.DeepNight else CineDeckColors.TextPrimary, fontSize = 12.sp)
+                    }
                 }
             }
 

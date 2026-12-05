@@ -4,6 +4,7 @@ rust-core/target/
 # Android & Gradle
 android/.gradle/
 android/local.properties
+android/keystore.properties
 android/build/
 android/app/build/
 android/app/prismcine-release.jks

@@ -5,6 +5,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URI
@@ -39,7 +40,7 @@ object LocalAdFilterProxy {
             started = true
             thread(name = "PrismAdFilterProxy", isDaemon = true) {
                 runCatching {
-                    val server = ServerSocket(PORT)
+                    val server = ServerSocket(PORT, 32, InetAddress.getByName("127.0.0.1"))
                     Log.i(TAG, "M3U8 ad-filter proxy listening on 127.0.0.1:$PORT")
                     while (true) {
                         val client = server.accept()
@@ -59,7 +60,7 @@ object LocalAdFilterProxy {
         if (!lower.contains(".m3u8") || lower.startsWith("http://127.0.0.1")) return rawUrl
         ensureStarted()
         val encoded = URLEncoder.encode(rawUrl, "UTF-8")
-        return "http://127.0.0.1:$PORT/m3u8?u=$encoded"
+        return "http://127.0.0.1:$PORT/playlist.m3u8?u=$encoded"
     }
 
     private fun handleClient(socket: Socket) {
@@ -135,7 +136,7 @@ object LocalAdFilterProxy {
                     rewriteUriAttribute(line, baseUrl)
                 } else {
                     val abs = resolveUrl(baseUrl, line)
-                    "http://127.0.0.1:$PORT/m3u8?u=${URLEncoder.encode(abs, "UTF-8")}"
+                    "http://127.0.0.1:$PORT/playlist.m3u8?u=${URLEncoder.encode(abs, "UTF-8")}"
                 }
             }
         }

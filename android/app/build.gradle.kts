@@ -1,7 +1,16 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+}
+
+val keystoreProps = Properties().apply {
+    val propsFile = rootProject.file("keystore.properties")
+    if (propsFile.exists()) {
+        propsFile.inputStream().use { load(it) }
+    }
 }
 
 android {
@@ -12,8 +21,8 @@ android {
         applicationId = "com.prismcine.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.0.3"
+        versionCode = 5
+        versionName = "1.0.4"
 
         // 在此处填入你自己的私有 JSON 片源菜单地址，打包后即可实现“开箱即用”
         buildConfigField("String", "DEFAULT_SUBSCRIPTION_URL", "\"\"")
@@ -26,10 +35,19 @@ android {
 
     signingConfigs {
         create("release") {
-            storeFile = file("prismcine-release.jks")
-            storePassword = "prismcine_release_key"
-            keyAlias = "prismcine"
-            keyPassword = "prismcine_release_key"
+            val sf = keystoreProps.getProperty("storeFile")
+                ?: System.getenv("PRISMCINE_STORE_FILE")
+                ?: "prismcine-release.jks"
+            storeFile = file(sf)
+            storePassword = keystoreProps.getProperty("storePassword")
+                ?: System.getenv("PRISMCINE_STORE_PASSWORD")
+                ?: ""
+            keyAlias = keystoreProps.getProperty("keyAlias")
+                ?: System.getenv("PRISMCINE_KEY_ALIAS")
+                ?: "prismcine"
+            keyPassword = keystoreProps.getProperty("keyPassword")
+                ?: System.getenv("PRISMCINE_KEY_PASSWORD")
+                ?: ""
         }
     }
 
@@ -99,8 +117,11 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
     implementation("androidx.media3:media3-ui:1.4.1")
 
-    // MPV 预编译库（可选第二播放内核）
-    implementation("io.github.abdallahmehiz:mpv-android-lib:0.1.9")
+    // 轻量 IJKPlayer 第二备用内核（专治国内非标直播源/老格式，相比 MPV 体积骤减 ~75MB）
+    implementation("xyz.doikki.android.dkplayer:player-ijk:3.3.7")
+
+    // 极轻量二维码生成（用于电视屏幕展示手机扫码搜片/无线遥控二维码）
+    implementation("com.google.zxing:core:3.5.3")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

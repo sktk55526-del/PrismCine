@@ -14,24 +14,6 @@ struct TvBoxRepoEntry {
     url: String,
 }
 
-#[derive(Debug, Deserialize)]
-struct SubscriptionPayload {
-    #[serde(default)]
-    sites: Vec<RawSite>,
-}
-
-#[derive(Debug, Deserialize)]
-struct RawSite {
-    #[serde(default)]
-    key: String,
-    #[serde(default)]
-    name: String,
-    #[serde(default, rename = "type")]
-    site_type: Option<i32>,
-    #[serde(default, alias = "api")]
-    api_url: String,
-}
-
 /// Strips `//` and `/* ... */` comments commonly found in TVBox configs while preserving `http://` / `https://` inside strings.
 pub fn strip_json_comments(input: &str) -> String {
     let chars: Vec<char> = input.chars().collect();
@@ -87,58 +69,193 @@ pub fn strip_json_comments(input: &str) -> String {
     }
 
     // Extract clean JSON object slice in case TVBox config has a fake image header prefix
-    if let (Some(start), Some(end)) = (out.find('{'), out.rfind('}')) {
+    let sliced = if let (Some(start), Some(end)) = (out.find('{'), out.rfind('}')) {
         if start < end {
-            return out[start..=end].to_string();
+            &out[start..=end]
+        } else {
+            &out
         }
+    } else {
+        &out
+    };
+
+    // Strip trailing commas before `}` or `]` (very common in hand-edited TVBox configs)
+    let sc: Vec<char> = sliced.chars().collect();
+    let slen = sc.len();
+    let mut final_out = String::with_capacity(slen);
+    let mut j = 0;
+    let mut in_str = false;
+    let mut esc = false;
+    while j < slen {
+        let ch = sc[j];
+        if in_str {
+            final_out.push(ch);
+            if esc {
+                esc = false;
+            } else if ch == '\\' {
+                esc = true;
+            } else if ch == '"' {
+                in_str = false;
+            }
+            j += 1;
+            continue;
+        }
+        if ch == '"' {
+            in_str = true;
+            final_out.push(ch);
+            j += 1;
+            continue;
+        }
+        if ch == ',' {
+            let mut k = j + 1;
+            while k < slen && sc[k].is_whitespace() {
+                k += 1;
+            }
+            if k < slen && (sc[k] == '}' || sc[k] == ']') {
+                j += 1;
+                continue;
+            }
+        }
+        final_out.push(ch);
+        j += 1;
     }
-    out
+    final_out
+}
+
+fn parse_site_value(val: &serde_json::Value, idx: usize) -> Option<SourceSite> {
+    let obj = val.as_object()?;
+    let api = obj
+        .get("api")
+        .or_else(|| obj.get("api_url"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if !api.starts_with("http://") && !api.starts_with("https://") {
+        return None;
+    }
+    let site_type = obj.get("type").and_then(|v| {
+        v.as_i64()
+            .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+    });
+    // Skip XML-only (type=0) or /at/xml endpoints
+    if matches!(site_type, Some(0)) || api.contains("/at/xml") {
+        return None;
+    }
+    // Skip type=3 spider/js/jar entries unless api is clearly a direct VOD endpoint
+    if matches!(site_type, Some(3)) && !api.contains("provide/vod") {
+        return None;
+    }
+
+    let key = obj
+        .get("key")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("site_{}", idx + 1));
+    let name = obj
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| key.clone());
+
+    Some(SourceSite {
+        key,
+        name,
+        api_url: api,
+        enabled: true,
+        latency_ms: None,
+        healthy: true,
+    })
+}
+
+/// Fallback extractor: scans balanced `{ ... }` objects inside `"sites": [...]` individually
+/// so a syntax error elsewhere in a hand-edited TVBox config does not break valid sites.
+fn extract_sites_resilient(cleaned: &str) -> Vec<SourceSite> {
+    let mut sites = Vec::new();
+    let Some(sites_pos) = cleaned.find("\"sites\"") else {
+        return sites;
+    };
+    let rest = &cleaned[sites_pos..];
+    let Some(arr_start) = rest.find('[') else {
+        return sites;
+    };
+    let bytes = rest[arr_start..].as_bytes();
+    let mut i = 1usize;
+    let mut in_str = false;
+    let mut esc = false;
+    let mut obj_start: Option<usize> = None;
+    let mut depth = 0i32;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_str {
+            if esc {
+                esc = false;
+            } else if b == b'\\' {
+                esc = true;
+            } else if b == b'"' {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'"' => in_str = true,
+            b'{' => {
+                if depth == 0 {
+                    obj_start = Some(i);
+                }
+                depth += 1;
+            }
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    if let Some(start) = obj_start.take() {
+                        if let Ok(slice) = std::str::from_utf8(&bytes[start..=i]) {
+                            if let Ok(val) = serde_json::from_str::<serde_json::Value>(slice) {
+                                if let Some(site) = parse_site_value(&val, sites.len()) {
+                                    sites.push(site);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            b']' if depth == 0 => break,
+            _ => {}
+        }
+        i += 1;
+    }
+    sites
 }
 
 /// Parses a TVBox or CineDeck subscription JSON string into HTTP-compatible `SourceSite` entries.
 /// Automatically skips JAR/Spider-only sites (`csp_*`) that require Android DexClassLoader.
 pub fn parse_subscription_json(raw: &str) -> Result<Vec<SourceSite>, CoreError> {
     let cleaned = strip_json_comments(raw);
-    let payload: SubscriptionPayload =
-        serde_json::from_str(&cleaned).map_err(|e| CoreError::Parse {
-            msg: format!("Invalid TVBox/subscription JSON: {}", e),
-        })?;
-
-    let mut sites = Vec::new();
-    for (idx, s) in payload.sites.into_iter().enumerate() {
-        let api = s.api_url.trim().to_string();
-        // Keep HTTP/HTTPS JSON VOD APIs (type=1). Convert /at/xml/ or skip type=0 XML-only entries.
-        if !api.starts_with("http://") && !api.starts_with("https://") {
-            continue;
+    if let Ok(root) = serde_json::from_str::<serde_json::Value>(&cleaned) {
+        if let Some(arr) = root.get("sites").and_then(|v| v.as_array()) {
+            let sites: Vec<SourceSite> = arr
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, v)| parse_site_value(v, idx))
+                .collect();
+            return Ok(sites);
         }
-        if matches!(s.site_type, Some(0)) || api.contains("/at/xml") {
-            continue;
-        }
-        // Skip type=3 spider/js/jar entries unless api is clearly a direct VOD endpoint
-        if matches!(s.site_type, Some(3)) && !api.contains("provide/vod") {
-            continue;
-        }
-
-        let key = if s.key.trim().is_empty() {
-            format!("site_{}", idx + 1)
-        } else {
-            s.key.trim().to_string()
-        };
-        let name = if s.name.trim().is_empty() {
-            key.clone()
-        } else {
-            s.name.trim().to_string()
-        };
-        sites.push(SourceSite {
-            key,
-            name,
-            api_url: api,
-            enabled: true,
-            latency_ms: None,
-            healthy: true,
-        });
     }
-    Ok(sites)
+
+    let fallback = extract_sites_resilient(&cleaned);
+    if !fallback.is_empty() {
+        return Ok(fallback);
+    }
+
+    Err(CoreError::Parse {
+        msg: "Invalid TVBox/subscription JSON".to_string(),
+    })
 }
 
 /// Checks if a TVBox config is a "multi-repo" (多仓 `{"urls":[...]}`) and returns the first valid child URL.

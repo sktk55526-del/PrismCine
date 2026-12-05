@@ -45,7 +45,8 @@ fun MobileAppShell(
     repo: CineDeckRepository,
     glassOpacity: Int,
     onGlassOpacityChange: (Int) -> Unit,
-    onPlayMovie: (UiMovie, Int) -> Unit
+    onPlayMovie: (UiMovie, Int) -> Unit,
+    onHomeReady: () -> Unit = {}
 ) {
     var activeTab by remember { mutableStateOf(MobileTab.Home) }
     var movies by remember { mutableStateOf<List<UiMovie>>(emptyList()) }
@@ -57,6 +58,7 @@ fun MobileAppShell(
 
     LaunchedEffect(Unit) {
         movies = repo.loadHomeFeed()
+        onHomeReady()
     }
 
     Box(
@@ -183,7 +185,7 @@ fun MobileAppShell(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        placeholder = { Text("Rust 全源并发搜索", color = CineDeckColors.TextMuted) },
+                        placeholder = { Text("搜索电影、剧集、动漫...", color = CineDeckColors.TextMuted) },
                         singleLine = true,
                         shape = CircleShape,
                         modifier = Modifier.fillMaxWidth()
@@ -281,7 +283,7 @@ fun MobileAppShell(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("iOS 27 液态玻璃通透度", color = CineDeckColors.TextPrimary, fontSize = 13.sp)
+                            Text("液态玻璃通透度", color = CineDeckColors.TextPrimary, fontSize = 13.sp)
                             Text("${glassOpacity}%", color = CineDeckColors.TextSecondary, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
                         }
                         Slider(

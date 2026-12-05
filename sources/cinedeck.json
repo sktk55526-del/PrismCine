@@ -1,127 +1,135 @@
 {
   "version": 1,
-  "updated_at": 1796366429,
-  "total_healthy": 15,
+  "updated_at": 1796455119,
+  "total_healthy": 16,
   "sites": [
     {
       "key": "红牛资源",
       "name": "红牛采集",
       "type": 1,
       "api": "https://www.hongniuzy2.com/api.php/provide/vod/",
-      "latency_ms": 2542,
-      "sample_title": "Run Together"
-    },
-    {
-      "key": "ffzy",
-      "name": "非凡影视",
-      "type": 1,
-      "api": "http://ffzy5.tv/api.php/provide/vod/?ac=list",
-      "latency_ms": 2958,
-      "sample_title": "钢铁女人团3"
-    },
-    {
-      "key": "火速",
-      "name": "火速 采集",
-      "type": 1,
-      "api": "https://api.huosuapi.cc/api.php/provide/vod/",
-      "latency_ms": 3241,
-      "sample_title": "永恒"
+      "latency_ms": 1916,
+      "sample_title": "叛侣同行：爱欲轮廓"
     },
     {
       "key": "无尽ME",
       "name": "无尽ME",
       "type": 1,
       "api": "https://api.wujinapi.me/api.php/provide/vod",
-      "latency_ms": 3419,
-      "sample_title": "小姐不熙娣"
+      "latency_ms": 2274,
+      "sample_title": "LOST10"
     },
     {
-      "key": "IK",
-      "name": "IK",
+      "key": "火速",
+      "name": "火速 采集",
       "type": 1,
-      "api": "https://ikunzyapi.com/api.php/provide/vod/from/ikm3u8/",
-      "latency_ms": 3461,
-      "sample_title": "声生不息·天涯共此时"
-    },
-    {
-      "key": "360资源ZZ",
-      "name": "360资源ZZ",
-      "type": 1,
-      "api": "https://360zyzz.com/api.php/provide/vod",
-      "latency_ms": 3482,
-      "sample_title": "枕边秘密"
-    },
-    {
-      "key": "奶香香",
-      "name": "奶香 采集",
-      "type": 1,
-      "api": "https://naixxzy.com/api.php/provide/vod/",
-      "latency_ms": 3502,
-      "sample_title": "偷拍天下美逼偷拍如厕连体裤美少女上厕所奶子都露出来"
-    },
-    {
-      "key": "最大资源",
-      "name": "最大资源",
-      "type": 1,
-      "api": "https://api.zuidapi.com/api.php/provide/vod",
-      "latency_ms": 3518,
-      "sample_title": "诸神黄昏"
-    },
-    {
-      "key": "虎牙",
-      "name": "虎牙采集",
-      "type": 1,
-      "api": "https://www.huyaapi.com/api.php/provide/vod/from/hym3u8",
-      "latency_ms": 3519,
-      "sample_title": "危险看护"
-    },
-    {
-      "key": "视频采集3",
-      "name": "采集视频3",
-      "type": 1,
-      "api": "https://ikunzyapi.com/api.php/provide/vod",
-      "latency_ms": 3555,
-      "sample_title": "女友的妹妹～充满诱惑的三角关系～"
-    },
-    {
-      "key": "无尽CC",
-      "name": "无尽CC",
-      "type": 1,
-      "api": "https://api.wujinapi.cc/api.php/provide/vod",
-      "latency_ms": 3593,
-      "sample_title": "食尚玩家"
+      "api": "https://api.huosuapi.cc/api.php/provide/vod/",
+      "latency_ms": 2537,
+      "sample_title": "永恒"
     },
     {
       "key": "wsycj",
       "name": "裤佬丨采集",
       "type": 1,
       "api": "https://api.wsyzy.net/api.php/provide/vod",
-      "latency_ms": 3601,
-      "sample_title": "魔鬼时刻第三季"
+      "latency_ms": 2715,
+      "sample_title": "音乐缘计划3"
+    },
+    {
+      "key": "猫眼资源",
+      "name": "猫眼资源",
+      "type": 1,
+      "api": "https://api.maoyanapi.top/api.php/provide/vod",
+      "latency_ms": 2732,
+      "sample_title": "庆州纪行"
+    },
+    {
+      "key": "yinghua",
+      "name": "樱花资源",
+      "type": 1,
+      "api": "https://api.apiyhzy.com/api.php/provide/vod",
+      "latency_ms": 2957,
+      "sample_title": "打歌2026"
     },
     {
       "key": "cms_diyi",
       "name": "第一资源",
       "type": 1,
       "api": "https://caiji.diyizy.net/api.php/provide/vod/",
-      "latency_ms": 3753,
-      "sample_title": "不夜港"
-    },
-    {
-      "key": "猫眼影视",
-      "name": "猫眼影视",
-      "type": 1,
-      "api": "https://api.maoyanapi.top/api.php/provide/vod/from/mym3u8/at/json",
-      "latency_ms": 4238,
-      "sample_title": "诡异降临：我成了移动庇护所"
+      "latency_ms": 2997,
+      "sample_title": "疍家风云"
     },
     {
       "key": "魔都资源",
       "name": "魔都资源",
       "type": 1,
       "api": "https://www.mdzyapi.com/api.php/provide/vod/?ac=list",
-      "latency_ms": 4247,
-      "sample_title": "女人我最大"
+      "latency_ms": 3244,
+      "sample_title": "晚酌的流派5：秋・冬篇"
+    },
+    {
+      "key": "csp_xml_ikun",
+      "name": "爱坤影视",
+      "type": 1,
+      "api": "https://ikunzyapi.com/api.php/provide/vod/from/ikm3u8/at/json",
+      "latency_ms": 3278,
+      "sample_title": "特殊家世"
+    },
+    {
+      "key": "live008",
+      "name": "360采集",
+      "type": 1,
+      "api": "https://360zy.com/api.php/seaxml/vod",
+      "latency_ms": 3598,
+      "sample_title": "针线缘"
+    },
+    {
+      "key": "虎牙资源",
+      "name": "烂大街",
+      "type": 1,
+      "api": "https://www.huyaapi.com/api.php/provide/vod/",
+      "latency_ms": 3628,
+      "sample_title": "情人与黑帮"
+    },
+    {
+      "key": "视频采集3",
+      "name": "采集视频3",
+      "type": 1,
+      "api": "https://ikunzyapi.com/api.php/provide/vod",
+      "latency_ms": 3721,
+      "sample_title": "泥面人"
+    },
+    {
+      "key": "zuid",
+      "name": "最大资源",
+      "type": 1,
+      "api": "https://api.zuidapi.com/api.php/provide/vod/?ac=list",
+      "latency_ms": 3731,
+      "sample_title": "桃源暗鬼 ～日光?华严之泷篇～"
+    },
+    {
+      "key": "live053",
+      "name": "木吉资源",
+      "type": 1,
+      "api": "https://mujiziyuan00.com/api.php/provide/vod",
+      "latency_ms": 3972,
+      "sample_title": "菲托·帕兹：歌中的世界"
+    },
+    {
+      "key": "爱蛋资源",
+      "name": "爱蛋资源",
+      "type": 1,
+      "api": "https://lovedan.net/api.php/provide/vod",
+      "latency_ms": 4331,
+      "sample_title": "十二月风起时"
+    },
+    {
+      "key": "金鹰资源",
+      "name": "金鹰资源",
+      "type": 1,
+      "api": "https://jyzyapi.com/provide/vod/",
+      "latency_ms": 4397,
+      "sample_title": "光阴之外"
     }
   ]
 }

@@ -1,8 +1,12 @@
 package com.cinedeck.app
 
 import android.app.UiModeManager
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Bundle
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -50,13 +54,17 @@ class MainActivity : ComponentActivity() {
         setTheme(R.style.Theme_PrismCine)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
         PosterImageLoader.init(applicationContext)
         LocalAdFilterProxy.ensureStarted()
         LanRemoteServer.ensureStarted()
 
         val repo = CineDeckRepository(applicationContext)
         val deviceProfile = TvDeviceProfiler.detect(applicationContext)
-        val isTv = isTelevisionDevice()
+        val isTv = if (intent.getBooleanExtra("force_mobile", false)) false else isTelevisionDevice()
 
         setContent {
             var glassOpacity by remember { mutableIntStateOf(repo.glassOpacity) }
@@ -79,6 +87,25 @@ class MainActivity : ComponentActivity() {
                 if (homeDataReady && minSplashElapsed) {
                     delay(250)
                     showSplash = false
+                }
+            }
+
+            // 手机端进入播放自动横屏沉浸全屏，退出播放自动恢复竖屏与系统栏
+            LaunchedEffect(playingMovie != null) {
+                if (!isTv) {
+                    val isPlaying = playingMovie != null
+                    requestedOrientation = if (isPlaying) {
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    } else {
+                        ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    }
+                    val controller = WindowCompat.getInsetsController(window, window.decorView)
+                    if (isPlaying) {
+                        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                        controller.hide(WindowInsetsCompat.Type.systemBars())
+                    } else {
+                        controller.show(WindowInsetsCompat.Type.systemBars())
+                    }
                 }
             }
 

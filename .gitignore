@@ -1,0 +1,19 @@
+# Rust
+rust-core/target/
+
+# Android & Gradle
+android/.gradle/
+android/local.properties
+android/build/
+android/app/build/
+android/app/prismcine-release.jks
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# IDE & OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,4 @@
+# CineDeck 上游片源清单（每行一个 TVBox 订阅链接，支持 # 注释）
+# 以后从 GitHub 找到新源，直接往下面加一行，然后运行 scripts\sync-sources.ps1 即可自动清洗去重测速
+
+https://tv.cc0cd.cc.cd

@@ -1,0 +1,27 @@
+name: Auto Sync CineDeck Sources
+
+on:
+  schedule:
+    # 每天北京时间早上 06:00 自动拉取并清洗测速一次
+    - cron: "0 22 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run cinedeck-sync
+        working-directory: rust-core
+        run: cargo run --release --bin cinedeck-sync -- ../sources/upstream.txt ../sources/cinedeck.json
+      - name: Commit updated cinedeck.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add sources/cinedeck.json
+          git diff --cached --quiet || git commit -m "chore: auto sync clean cinedeck sources"
+          git push

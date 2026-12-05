@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 应用内品牌小标：透明底水晶棱镜 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="160"
+    android:viewportHeight="160">
+    <group android:translateX="-51" android:translateY="-40">
+        <clip-path android:pathData="M74,64 C74,52 87,45 97,51 L179,106 C189,112 189,128 179,134 L97,189 C87,195 74,188 74,176 Z" />
+        <path android:pathData="M60,36 L204,120 L114,120 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="60" android:startY="36" android:endX="204" android:endY="120">
+                    <item android:offset="0" android:color="#FFFFFFFF" />
+                    <item android:offset="1" android:color="#FF93C5FD" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:pathData="M60,36 L114,120 L60,204 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="60" android:startY="36" android:endX="60" android:endY="204">
+                    <item android:offset="0" android:color="#FF38BDF8" />
+                    <item android:offset="1" android:color="#FF1D4ED8" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:pathData="M60,204 L114,120 L204,120 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="60" android:startY="120" android:endX="204" android:endY="120">
+                    <item android:offset="0" android:color="#FFFDE68A" />
+                    <item android:offset="1" android:color="#FFF59E0B" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:pathData="M74,54 L114,120" android:strokeColor="#A6FFFFFF" android:strokeWidth="2.4" />
+        <path android:pathData="M114,120 L188,120" android:strokeColor="#B8FFFFFF" android:strokeWidth="2.4" />
+    </group>
+</vector>

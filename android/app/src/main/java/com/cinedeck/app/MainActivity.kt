@@ -11,6 +11,7 @@ import com.cinedeck.app.bridge.CineDeckRepository
 import com.cinedeck.app.bridge.LanRemoteServer
 import com.cinedeck.app.bridge.UiMovie
 import com.cinedeck.app.bridge.UiPlayLine
+import com.cinedeck.app.player.ExoPlayerScreen
 import com.cinedeck.app.player.LocalAdFilterProxy
 import com.cinedeck.app.player.MpvPlayerScreen
 import com.cinedeck.app.ui.mobile.MobileAppShell
@@ -54,27 +55,49 @@ class MainActivity : ComponentActivity() {
                     val initialPos = if (isLive) 0L else repo.getSavedProgressSec(playing.first, playing.second)
                     val seriesIntro = if (isLive) 0L else repo.getSeriesSkipIntro(playing.first.title)
                     val seriesOutro = if (isLive) 0L else repo.getSeriesSkipOutro(playing.first.title)
-                    MpvPlayerScreen(
-                        movie = playing.first,
-                        episodeIndex = playing.second,
-                        lines = activeLines,
-                        hwDecode = repo.hwDecode,
-                        skipIntroSec = repo.skipIntroSec,
-                        adFilterEnabled = repo.adFilterEnabled,
-                        isLive = isLive,
-                        initialPositionSec = initialPos,
-                        seriesSkipIntroSec = seriesIntro,
-                        seriesSkipOutroSec = seriesOutro,
-                        onSaveSeriesSkipIntro = { sec -> repo.setSeriesSkipIntro(playing.first.title, sec) },
-                        onSaveSeriesSkipOutro = { secFromEnd -> repo.setSeriesSkipOutro(playing.first.title, secFromEnd) },
-                        onSaveProgress = { ep, pos, dur ->
-                            repo.saveWatchProgress(playing.first, ep, pos, dur)
-                        },
-                        onLoadCrossSiteLines = if (isLive) null else {
-                            { repo.loadCrossSiteLines(playing.first, activeLines) }
-                        },
-                        onBack = { playingMovie = null }
-                    )
+                    val crossLoader: (suspend () -> List<UiPlayLine>)? = if (isLive) null else {
+                        { repo.loadCrossSiteLines(playing.first, activeLines) }
+                    }
+                    if (repo.useExoPlayer) {
+                        ExoPlayerScreen(
+                            movie = playing.first,
+                            episodeIndex = playing.second,
+                            lines = activeLines,
+                            skipIntroSec = repo.skipIntroSec,
+                            adFilterEnabled = repo.adFilterEnabled,
+                            isLive = isLive,
+                            initialPositionSec = initialPos,
+                            seriesSkipIntroSec = seriesIntro,
+                            seriesSkipOutroSec = seriesOutro,
+                            onSaveSeriesSkipIntro = { sec -> repo.setSeriesSkipIntro(playing.first.title, sec) },
+                            onSaveSeriesSkipOutro = { secFromEnd -> repo.setSeriesSkipOutro(playing.first.title, secFromEnd) },
+                            onSaveProgress = { ep, pos, dur ->
+                                repo.saveWatchProgress(playing.first, ep, pos, dur)
+                            },
+                            onLoadCrossSiteLines = crossLoader,
+                            onBack = { playingMovie = null }
+                        )
+                    } else {
+                        MpvPlayerScreen(
+                            movie = playing.first,
+                            episodeIndex = playing.second,
+                            lines = activeLines,
+                            hwDecode = repo.hwDecode,
+                            skipIntroSec = repo.skipIntroSec,
+                            adFilterEnabled = repo.adFilterEnabled,
+                            isLive = isLive,
+                            initialPositionSec = initialPos,
+                            seriesSkipIntroSec = seriesIntro,
+                            seriesSkipOutroSec = seriesOutro,
+                            onSaveSeriesSkipIntro = { sec -> repo.setSeriesSkipIntro(playing.first.title, sec) },
+                            onSaveSeriesSkipOutro = { secFromEnd -> repo.setSeriesSkipOutro(playing.first.title, secFromEnd) },
+                            onSaveProgress = { ep, pos, dur ->
+                                repo.saveWatchProgress(playing.first, ep, pos, dur)
+                            },
+                            onLoadCrossSiteLines = crossLoader,
+                            onBack = { playingMovie = null }
+                        )
+                    }
                 } else {
                     val onPlay: (UiMovie, Int) -> Unit = { movie, ep ->
                         scope.launch {

@@ -96,6 +96,8 @@ class CineDeckRepository(private val appContext: Context) {
     var hwDecode: Boolean = true
     var skipIntroSec: Int = 90
     var adFilterEnabled: Boolean = prefs.getBoolean("ad_filter_enabled", true)
+    var useExoPlayer: Boolean = prefs.getBoolean("use_exo_player", true)
+        private set
     var iptvM3uUrl: String = prefs.getString("iptv_m3u_url", "") ?: ""
     var updateFeedUrl: String = (prefs.getString("update_feed_url", "") ?: "").ifBlank { BuildConfig.DEFAULT_UPDATE_URL }
     var activeSiteKey: String? = null
@@ -712,6 +714,11 @@ class CineDeckRepository(private val appContext: Context) {
     fun setAdFilter(enabled: Boolean) {
         adFilterEnabled = enabled
         prefs.edit().putBoolean("ad_filter_enabled", enabled).apply()
+    }
+
+    fun setUseExoPlayer(enabled: Boolean) {
+        useExoPlayer = enabled
+        prefs.edit().putBoolean("use_exo_player", enabled).apply()
     }
 
     fun saveIptvM3uUrl(url: String) {

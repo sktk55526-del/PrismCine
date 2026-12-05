@@ -11,6 +11,9 @@
 -keep class is.xyz.mpv.** { *; }
 -keepclassmembers class is.xyz.mpv.** { *; }
 
+-keep class androidx.media3.** { *; }
+-keepclassmembers class androidx.media3.** { *; }
+
 -dontwarn com.sun.jna.**
 -dontwarn java.awt.**
 -dontwarn javax.naming.**

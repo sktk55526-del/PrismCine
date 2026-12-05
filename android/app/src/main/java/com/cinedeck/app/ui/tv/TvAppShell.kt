@@ -143,6 +143,7 @@ fun TvAppShell(
     var hwDecode by remember { mutableStateOf(repo.hwDecode) }
     var skipIntroSec by remember { mutableIntStateOf(repo.skipIntroSec) }
     var adFilterEnabled by remember { mutableStateOf(repo.adFilterEnabled) }
+    var useExoPlayer by remember { mutableStateOf(repo.useExoPlayer) }
     var homeBoard by remember { mutableStateOf("豆瓣热门") }
     var siteLatestMovies by remember { mutableStateOf<List<UiMovie>>(emptyList()) }
     var iptvChannels by remember { mutableStateOf<List<IptvChannel>>(IptvRepository.defaultChannels) }
@@ -547,6 +548,7 @@ fun TvAppShell(
                     hwDecode = hwDecode,
                     skipIntroSec = skipIntroSec,
                     adFilterEnabled = adFilterEnabled,
+                    useExoPlayer = useExoPlayer,
                     onToggleHwDecode = {
                         hwDecode = !hwDecode
                         repo.savePreferences(glassOpacity, hwDecode, skipIntroSec)
@@ -554,6 +556,10 @@ fun TvAppShell(
                     onToggleAdFilter = {
                         adFilterEnabled = !adFilterEnabled
                         repo.setAdFilter(adFilterEnabled)
+                    },
+                    onTogglePlayerCore = {
+                        useExoPlayer = !useExoPlayer
+                        repo.setUseExoPlayer(useExoPlayer)
                     },
                     onCycleSkipIntro = {
                         val opts = listOf(0, 60, 90, 120)
@@ -1776,8 +1782,10 @@ private fun TvSettingsContent(
     hwDecode: Boolean,
     skipIntroSec: Int,
     adFilterEnabled: Boolean,
+    useExoPlayer: Boolean,
     onToggleHwDecode: () -> Unit,
     onToggleAdFilter: () -> Unit,
+    onTogglePlayerCore: () -> Unit,
     onCycleSkipIntro: () -> Unit,
     onSaveIptvUrl: (String) -> Unit,
     onUpdateFound: (ReleaseUpdateInfo) -> Unit,
@@ -1947,6 +1955,19 @@ private fun TvSettingsContent(
                     onValueChange = { onGlassOpacityChange(it.toInt()) },
                     valueRange = 18f..82f
                 )
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column {
+                    Text("播放器内核（双核切换）", color = CineDeckColors.TextPrimary, fontSize = 13.sp)
+                    Text("ExoPlayer 原生硬解原色不偏蓝、0 卡顿（推荐）", color = CineDeckColors.TextMuted, fontSize = 11.sp)
+                }
+                Box(
+                    modifier = Modifier.height(34.dp).tvFocusClickable(shape = CircleShape) { onTogglePlayerCore() }.liquidGlassPill(selected = useExoPlayer).padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(if (useExoPlayer) "ExoPlayer" else "MPV", color = if (useExoPlayer) CineDeckColors.DeepNight else CineDeckColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                }
             }
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {

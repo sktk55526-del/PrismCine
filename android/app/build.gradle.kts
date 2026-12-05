@@ -12,8 +12,8 @@ android {
         applicationId = "com.prismcine.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.0.2"
 
         // 在此处填入你自己的私有 JSON 片源菜单地址，打包后即可实现“开箱即用”
         buildConfigField("String", "DEFAULT_SUBSCRIPTION_URL", "\"\"")
@@ -94,7 +94,12 @@ dependencies {
     // Rust UniFFI 所需 JNA 运行时
     implementation("net.java.dev.jna:jna:5.14.0@aar")
 
-    // MPV 预编译库（libmpv for Android，免去自己从零编译 C/FFmpeg）
+    // Google 官方 Media3 ExoPlayer（电视盒子原色不偏色、0 卡顿默认主力内核）
+    implementation("androidx.media3:media3-exoplayer:1.4.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
+    implementation("androidx.media3:media3-ui:1.4.1")
+
+    // MPV 预编译库（可选第二播放内核）
     implementation("io.github.abdallahmehiz:mpv-android-lib:0.1.9")
 
     debugImplementation("androidx.compose.ui:ui-tooling")

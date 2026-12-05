@@ -278,45 +278,17 @@ class CineDeckRepository(private val appContext: Context) {
     }
 
     /**
-     * 当选中大类下的“全部”（如所有电影、所有剧集）时，并发拉取前 2 个核心子分类并交错合并：
-     * - 相比一次打 4 个请求，避免同一采集站 PHP 排队阻塞，首屏速度提升 2~3 倍
-     * - 同时把每个子分类单独写入 pageCache，点子分类直接 0ms 秒开
+     * 最优大类分页策略（1 请求极速出片 + 翻页轮转各子分类）：
+     * - 每次只向采集站发 1 个单请求（~1.0s 出 20 部），绝不并发打爆同一 PHP 采集站
+     * - 第 1 页拉核心子分类（如动作片/国产剧），往下翻页自动轮转其余子分类（喜剧/科幻/美剧/韩剧等）
+     * - 结果写入 pageCache，切回已看分类 0ms 秒开
      */
     suspend fun loadMultiCategoryPage(categoryIds: List<String>, page: Int): List<UiMovie> = withContext(Dispatchers.IO) {
         if (categoryIds.isEmpty()) return@withContext loadCategoryPage(null, page)
-        val targets = categoryIds.take(2)
-        val siteTag = activeSiteKey ?: "default"
-        val cacheKey = "multi_${siteTag}_${targets.joinToString(",")}_$page"
-        pageCache[cacheKey]?.let { return@withContext it }
-
-        val eng = engine ?: return@withContext emptyList()
-        val perCatLists = coroutineScope {
-            targets.map { cid ->
-                async(Dispatchers.IO) {
-                    val subKey = "cat_${siteTag}_${cid}_$page"
-                    pageCache[subKey]?.let { return@async it }
-                    val fetched = runCatching {
-                        eng.fetchCategoryFeed(activeSiteKey, cid, page.toUInt())
-                            .mapIndexed { idx, m -> m.toUi(idx + page * 20) }
-                    }.getOrDefault(emptyList())
-                    if (fetched.isNotEmpty()) pageCache[subKey] = fetched
-                    fetched
-                }
-            }.awaitAll()
-        }
-        val merged = mutableListOf<UiMovie>()
-        val seen = mutableSetOf<String>()
-        val maxLen = perCatLists.maxOfOrNull { it.size } ?: 0
-        for (i in 0 until maxLen) {
-            for (list in perCatLists) {
-                val m = list.getOrNull(i) ?: continue
-                if (seen.add("${m.siteKey}_${m.id}")) {
-                    merged.add(m)
-                }
-            }
-        }
-        if (merged.isNotEmpty()) pageCache[cacheKey] = merged
-        merged
+        val targets = categoryIds.take(4)
+        val slot = (page - 1).coerceAtLeast(0) % targets.size
+        val subPage = ((page - 1).coerceAtLeast(0) / targets.size) + 1
+        loadCategoryPage(targets[slot], subPage)
     }
 
     suspend fun loadMorePage(page: Int): List<UiMovie> = loadCategoryPage(null, page)

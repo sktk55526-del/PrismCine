@@ -299,23 +299,9 @@ fun TvAppShell(
             onHomeReady()
         }
 
-        // 3) 分类列表并发出发，一回来立刻后台预热「电影 / 剧集 / 综艺 / 动漫」
+        // 3) 仅拉取分类列表，不做开机狂发后台预热，彻底避免与首页/海报/播放抢占采集站连接
         scope.launch {
-            val loadedCats = repo.loadCategories()
-            categories = loadedCats
-            val cats = loadedCats.filter { it.id != null }
-            val warmGroups = listOf("电影", "剧集", "综艺", "动漫", "纪录片", "短剧")
-            for (g in warmGroups) {
-                val subIds = cats.filter { c ->
-                    val n = c.name.trim()
-                    groupForCategoryName(n) == g &&
-                        n !in setOf("电影", "电影片", "连续剧", "电视剧", "剧集", "综艺", "综艺片", "动漫", "动漫片")
-                }.mapNotNull { it.id }
-                if (subIds.isNotEmpty()) {
-                    runCatching { repo.loadMultiCategoryPage(subIds, 1) }
-                    delay(200)
-                }
-            }
+            categories = repo.loadCategories()
         }
 
         // 4) 本地历史/收藏与直播源独立并发，绝不阻塞片库

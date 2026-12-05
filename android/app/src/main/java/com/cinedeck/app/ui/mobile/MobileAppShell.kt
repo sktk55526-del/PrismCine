@@ -167,17 +167,7 @@ fun MobileAppShell(
             onHomeReady()
         }
         scope.launch {
-            val loadedCats = repo.loadCategories()
-            categories = loadedCats
-            val cats = loadedCats.filter { it.id != null }
-            for (g in listOf("电影", "剧集", "综艺", "动漫", "纪录片", "短剧")) {
-                val subIds = cats.filter { c ->
-                    mobileGroupForCategory(c.name) == g && !isMobileParentPlaceholder(c.name)
-                }.mapNotNull { it.id }
-                if (subIds.isNotEmpty()) {
-                    runCatching { repo.loadMultiCategoryPage(subIds, 1) }
-                }
-            }
+            categories = repo.loadCategories()
         }
         scope.launch {
             historyMovies = repo.loadWatchHistory()

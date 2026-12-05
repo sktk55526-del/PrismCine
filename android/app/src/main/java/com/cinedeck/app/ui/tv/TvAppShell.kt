@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cinedeck.app.BuildConfig
 import com.cinedeck.app.bridge.CineDeckRepository
+import com.cinedeck.app.bridge.DeviceAdaptationProfile
 import com.cinedeck.app.bridge.IptvChannel
 import com.cinedeck.app.bridge.IptvRepository
 import com.cinedeck.app.bridge.LanRemoteServer
@@ -117,6 +118,7 @@ class TvNavState {
 @Composable
 fun TvAppShell(
     repo: CineDeckRepository,
+    deviceProfile: DeviceAdaptationProfile? = null,
     navState: TvNavState = remember { TvNavState() },
     glassOpacity: Int,
     onGlassOpacityChange: (Int) -> Unit,
@@ -543,6 +545,7 @@ fun TvAppShell(
 
                 TvTab.Settings -> TvSettingsContent(
                     repo = repo,
+                    deviceProfile = deviceProfile,
                     glassOpacity = glassOpacity,
                     onGlassOpacityChange = onGlassOpacityChange,
                     hwDecode = hwDecode,
@@ -1777,6 +1780,7 @@ private fun TvLiveContent(
 @Composable
 private fun TvSettingsContent(
     repo: CineDeckRepository,
+    deviceProfile: DeviceAdaptationProfile?,
     glassOpacity: Int,
     onGlassOpacityChange: (Int) -> Unit,
     hwDecode: Boolean,
@@ -1943,7 +1947,28 @@ private fun TvSettingsContent(
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("外观、MPV 引擎与存储管理", color = CineDeckColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text("外观、播放内核与云端更新", color = CineDeckColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+
+            deviceProfile?.let { prof ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF38BDF8).copy(alpha = 0.12f))
+                        .border(1.dp, Color(0xFF7DD3FC).copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(CineDeckColors.StatusHealthy))
+                    Text(
+                        "已智能适配：${prof.summaryText}",
+                        color = Color(0xFFBAE6FD),
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+            }
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

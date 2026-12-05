@@ -9,6 +9,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.*
 import com.cinedeck.app.bridge.CineDeckRepository
 import com.cinedeck.app.bridge.LanRemoteServer
+import com.cinedeck.app.bridge.TvDeviceProfiler
 import com.cinedeck.app.bridge.UiMovie
 import com.cinedeck.app.bridge.UiPlayLine
 import com.cinedeck.app.player.ExoPlayerScreen
@@ -37,6 +38,7 @@ class MainActivity : ComponentActivity() {
         LanRemoteServer.ensureStarted()
 
         val repo = CineDeckRepository(applicationContext)
+        val deviceProfile = TvDeviceProfiler.detect(applicationContext)
         val isTv = isTelevisionDevice()
 
         setContent {
@@ -47,7 +49,10 @@ class MainActivity : ComponentActivity() {
             val scope = rememberCoroutineScope()
 
             ProvideLiquidGlass(
-                config = LiquidGlassConfig(opacity = glassOpacity / 100f)
+                config = LiquidGlassConfig(
+                    opacity = glassOpacity / 100f,
+                    lowPowerMode = deviceProfile.lowPowerGlass
+                )
             ) {
                 val playing = playingMovie
                 if (playing != null) {
@@ -66,6 +71,7 @@ class MainActivity : ComponentActivity() {
                             skipIntroSec = repo.skipIntroSec,
                             adFilterEnabled = repo.adFilterEnabled,
                             isLive = isLive,
+                            deviceProfile = deviceProfile,
                             initialPositionSec = initialPos,
                             seriesSkipIntroSec = seriesIntro,
                             seriesSkipOutroSec = seriesOutro,
@@ -110,6 +116,7 @@ class MainActivity : ComponentActivity() {
                     if (isTv) {
                         TvAppShell(
                             repo = repo,
+                            deviceProfile = deviceProfile,
                             navState = tvNavState,
                             glassOpacity = glassOpacity,
                             onGlassOpacityChange = {

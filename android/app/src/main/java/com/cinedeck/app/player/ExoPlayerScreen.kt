@@ -60,6 +60,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.cinedeck.app.bridge.DeviceAdaptationProfile
 import com.cinedeck.app.bridge.LanRemoteServer
 import com.cinedeck.app.bridge.RemoteCommand
 import com.cinedeck.app.bridge.UiMovie
@@ -101,6 +102,7 @@ fun ExoPlayerScreen(
     skipIntroSec: Int,
     adFilterEnabled: Boolean = true,
     isLive: Boolean = false,
+    deviceProfile: DeviceAdaptationProfile? = null,
     initialPositionSec: Long = 0L,
     seriesSkipIntroSec: Long = 0L,
     seriesSkipOutroSec: Long = 0L,
@@ -170,10 +172,10 @@ fun ExoPlayerScreen(
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                15_000, // minBufferMs
-                50_000, // maxBufferMs
-                500,    // bufferForPlaybackMs (0.5s 首帧即播)
-                1_000   // bufferForPlaybackAfterRebufferMs (快进后 1s 快速恢复)
+                deviceProfile?.minBufferMs ?: 15_000,
+                deviceProfile?.maxBufferMs ?: 45_000,
+                deviceProfile?.playbackStartMs ?: 500,
+                deviceProfile?.rebufferMs ?: 1_000
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
@@ -533,7 +535,12 @@ fun ExoPlayerScreen(
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium
                         )
-                        Text("Exo · 原生硬解", color = Color(0xFF7DD3FC), fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                        Text(
+                            text = deviceProfile?.let { "Exo · ${it.brandLabel}" } ?: "Exo · 原生硬解",
+                            color = Color(0xFF7DD3FC),
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
                     }
                 }
                 Row(

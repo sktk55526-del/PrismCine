@@ -432,10 +432,34 @@ fun IjkPlayerScreen(
                                     if (isLive) switchToNextEpisode(false) else showControls = true
                                     true
                                 }
-                                AndroidKeyEvent.KEYCODE_DPAD_LEFT,
-                                AndroidKeyEvent.KEYCODE_DPAD_RIGHT,
+                                AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
+                                    if (!isLive && durationSec > 0.0) {
+                                        val step = (10.0 / durationSec).toFloat().coerceIn(0.008f, 0.12f)
+                                        dpadSeeking = true
+                                        seekSliderValue = (seekSliderValue - step).coerceIn(0f, 1f)
+                                        dpadSeekTick++
+                                    } else {
+                                        showControls = true
+                                    }
+                                    true
+                                }
+                                AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                    if (!isLive && durationSec > 0.0) {
+                                        val step = (10.0 / durationSec).toFloat().coerceIn(0.008f, 0.12f)
+                                        dpadSeeking = true
+                                        seekSliderValue = (seekSliderValue + step).coerceIn(0f, 1f)
+                                        dpadSeekTick++
+                                    } else {
+                                        showControls = true
+                                    }
+                                    true
+                                }
                                 AndroidKeyEvent.KEYCODE_DPAD_CENTER,
-                                AndroidKeyEvent.KEYCODE_ENTER,
+                                AndroidKeyEvent.KEYCODE_ENTER -> {
+                                    if (dpadSeeking) commitSeek(seekSliderValue)
+                                    else showControls = true
+                                    true
+                                }
                                 AndroidKeyEvent.KEYCODE_MENU -> {
                                     showControls = true
                                     true
@@ -482,7 +506,7 @@ fun IjkPlayerScreen(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .clip(CircleShape)
-                    .background(Color(0xDD0E1320))
+                    .background(Color(0xDF1A1512))
                     .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
                     .padding(horizontal = 22.dp, vertical = 11.dp)
             ) {
@@ -496,8 +520,8 @@ fun IjkPlayerScreen(
                     .align(Alignment.TopCenter)
                     .padding(top = 74.dp)
                     .clip(CircleShape)
-                    .background(Color(0xE60E1320))
-                    .border(1.dp, Color(0xFF7DD3FC).copy(alpha = 0.45f), CircleShape)
+                    .background(Color(0xE81A1512))
+                    .border(1.dp, Color(0xFFFFD166).copy(alpha = 0.45f), CircleShape)
                     .padding(horizontal = 20.dp, vertical = 9.dp)
             ) {
                 Text(msg, color = CineDeckColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
@@ -505,42 +529,56 @@ fun IjkPlayerScreen(
         }
 
         if (showControls) {
+            val ijkClock by produceState(initialValue = "") {
+                val fmt = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                while (true) {
+                    value = fmt.format(java.util.Date())
+                    delay(30_000L)
+                }
+            }
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 24.dp, vertical = 18.dp),
+                    .padding(horizontal = 24.dp, vertical = 14.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xE014110F))
+                    .border(1.dp, CineDeckColors.HairlineBorder, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(
-                        modifier = Modifier.size(40.dp).tvFocusClickable(shape = CircleShape) {
-                            if (!isLive) onSaveProgress(currentEpIdx, positionSec.toLong(), durationSec.toLong())
-                            onBack()
-                        }.liquidGlassPill(false),
+                        modifier = Modifier
+                            .size(34.dp)
+                            .tvFocusClickable(shape = RoundedCornerShape(6.dp)) {
+                                if (!isLive) onSaveProgress(currentEpIdx, positionSec.toLong(), durationSec.toLong())
+                                onBack()
+                            }
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(CineDeckColors.FilmSurface)
+                            .border(1.dp, CineDeckColors.HairlineBorder, RoundedCornerShape(6.dp)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回", tint = CineDeckColors.TextPrimary, modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回", tint = CineDeckColors.TextPrimary, modifier = Modifier.size(16.dp))
                     }
-                    Row(
-                        modifier = Modifier.height(40.dp).liquidGlassPill(false).padding(horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    Text("${movie.title}${currentEpisode?.let { " · ${it.title}" } ?: ""}", color = CineDeckColors.TextPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(CineDeckColors.AccentAmber.copy(alpha = 0.16f))
+                            .border(1.dp, CineDeckColors.AccentAmber.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
-                        Text("${movie.title}${currentEpisode?.let { " · ${it.title}" } ?: ""}", color = CineDeckColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                        Text(if (hwDecode) "IJK · 硬解" else "IJK · 软解", color = Color(0xFF7DD3FC), fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                        Text(if (hwDecode) "IJK · 硬解" else "IJK · 软解", color = CineDeckColors.AccentGold, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
                     }
                 }
-                Row(
-                    modifier = Modifier.height(40.dp).liquidGlassPill(false).padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(Modifier.size(7.dp).clip(CircleShape).background(CineDeckColors.StatusHealthy))
-                    val netInfo = if (netSpeedBytes > 1024.0) ijkFormatSpeed(netSpeedBytes) else "${currentLine?.pingMs ?: 38}ms"
-                    Text("${movie.quality} · $netInfo", color = CineDeckColors.TextPrimary, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(if (isLive) CineDeckColors.DarkroomRuby else CineDeckColors.StatusHealthy))
+                    val netInfo = if (netSpeedBytes > 1024.0) ijkFormatSpeed(netSpeedBytes) else "${currentLine?.pingMs ?: 32}ms"
+                    Text("${movie.quality} · $netInfo · $ijkClock", color = CineDeckColors.TextPrimary, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace)
                 }
             }
         }
@@ -558,7 +596,7 @@ fun IjkPlayerScreen(
             ) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("音轨、音量与片头尾", color = CineDeckColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    Box(modifier = Modifier.tvFocusClickable(shape = CircleShape) { showToolsDrawer = false }.padding(horizontal = 10.dp, vertical = 4.dp)) {
+                    Box(modifier = Modifier.tvFocusClickable(shape = RoundedCornerShape(6.dp)) { showToolsDrawer = false }.padding(horizontal = 10.dp, vertical = 4.dp)) {
                         Text("完成", color = CineDeckColors.TextSecondary, fontSize = 12.sp)
                     }
                 }
@@ -574,7 +612,7 @@ fun IjkPlayerScreen(
                         modifier = Modifier.width(68.dp)
                     )
                     Box(
-                        modifier = Modifier.weight(1f).height(32.dp).tvFocusClickable(shape = CircleShape) {
+                        modifier = Modifier.weight(1f).height(32.dp).tvFocusClickable(shape = RoundedCornerShape(6.dp)) {
                             isMuted = !isMuted
                             val v = if (isMuted) 0f else 1f
                             runCatching { playerRef.value?.setVolume(v, v) }
@@ -583,7 +621,7 @@ fun IjkPlayerScreen(
                         contentAlignment = Alignment.Center
                     ) { Text(if (isMuted) "取消静音" else "静音", color = if (isMuted) CineDeckColors.DeepNight else CineDeckColors.TextPrimary, fontSize = 11.sp) }
                     Box(
-                        modifier = Modifier.width(44.dp).height(32.dp).tvFocusClickable(shape = CircleShape) {
+                        modifier = Modifier.width(44.dp).height(32.dp).tvFocusClickable(shape = RoundedCornerShape(6.dp)) {
                             val next = (currentVolume - 1).coerceAtLeast(0)
                             audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
                             currentVolume = next
@@ -592,7 +630,7 @@ fun IjkPlayerScreen(
                         contentAlignment = Alignment.Center
                     ) { Text("－", color = CineDeckColors.TextPrimary, fontSize = 13.sp) }
                     Box(
-                        modifier = Modifier.width(44.dp).height(32.dp).tvFocusClickable(shape = CircleShape) {
+                        modifier = Modifier.width(44.dp).height(32.dp).tvFocusClickable(shape = RoundedCornerShape(6.dp)) {
                             val next = (currentVolume + 1).coerceAtMost(maxVolume)
                             audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
                             currentVolume = next
@@ -607,7 +645,7 @@ fun IjkPlayerScreen(
                         ijkAudioTracks.take(4).forEach { (trackIdx, label) ->
                             val active = trackIdx == selectedAudioTrackIdx
                             Box(
-                                modifier = Modifier.weight(1f).height(30.dp).tvFocusClickable(shape = CircleShape) {
+                                modifier = Modifier.weight(1f).height(30.dp).tvFocusClickable(shape = RoundedCornerShape(6.dp)) {
                                     runCatching { playerRef.value?.selectTrack(trackIdx) }
                                     selectedAudioTrackIdx = trackIdx
                                     toastMessage = "已切换音轨：$label"
@@ -625,7 +663,7 @@ fun IjkPlayerScreen(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(
-                        modifier = Modifier.weight(1f).height(34.dp).tvFocusClickable(shape = CircleShape) {
+                        modifier = Modifier.weight(1f).height(34.dp).tvFocusClickable(shape = RoundedCornerShape(6.dp)) {
                             val sec = positionSec.toLong().coerceAtLeast(1L)
                             savedIntroSec = sec; onSaveSeriesSkipIntro(sec)
                             toastMessage = "已记住本剧片头：${ijkFormatTime(sec.toDouble())}"
@@ -633,7 +671,7 @@ fun IjkPlayerScreen(
                         contentAlignment = Alignment.Center
                     ) { Text("设当前为片头", color = CineDeckColors.TextPrimary, fontSize = 11.sp) }
                     Box(
-                        modifier = Modifier.weight(1f).height(34.dp).tvFocusClickable(shape = CircleShape) {
+                        modifier = Modifier.weight(1f).height(34.dp).tvFocusClickable(shape = RoundedCornerShape(6.dp)) {
                             val rem = (durationSec - positionSec).toLong().coerceAtLeast(5L)
                             savedOutroSec = rem; onSaveSeriesSkipOutro(rem)
                             toastMessage = "已记住本剧片尾：最后 ${rem}s 自动跳下一集"
@@ -653,7 +691,7 @@ fun IjkPlayerScreen(
             ) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(if (isLive) "直播频道（共 ${epList.size} 台）" else "快速选集（共 ${epList.size} 集）", color = CineDeckColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    Box(modifier = Modifier.tvFocusClickable(shape = CircleShape) { showEpisodeDrawer = false }.padding(horizontal = 10.dp, vertical = 4.dp)) {
+                    Box(modifier = Modifier.tvFocusClickable(shape = RoundedCornerShape(6.dp)) { showEpisodeDrawer = false }.padding(horizontal = 10.dp, vertical = 4.dp)) {
                         Text("完成", color = CineDeckColors.TextSecondary, fontSize = 12.sp)
                     }
                 }
@@ -666,7 +704,7 @@ fun IjkPlayerScreen(
                     items(epList) { ep ->
                         val selected = ep.index == currentEpIdx
                         Box(
-                            modifier = Modifier.height(36.dp).tvFocusClickable(shape = CircleShape) {
+                            modifier = Modifier.height(36.dp).tvFocusClickable(shape = RoundedCornerShape(6.dp)) {
                                 if (!isLive) onSaveProgress(currentEpIdx, positionSec.toLong(), durationSec.toLong())
                                 currentEpIdx = ep.index; pendingResumeSec = 0.0; showEpisodeDrawer = false
                             }.liquidGlassPill(selected = selected).padding(horizontal = 10.dp),
@@ -685,7 +723,7 @@ fun IjkPlayerScreen(
             ) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(if (isDiscoveringLines) "切换线路（正在聚合全网...）" else "全网线路（共 ${allLines.size} 条）", color = CineDeckColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    Box(modifier = Modifier.tvFocusClickable(shape = CircleShape) { showSourceDrawer = false }.padding(horizontal = 10.dp, vertical = 4.dp)) {
+                    Box(modifier = Modifier.tvFocusClickable(shape = RoundedCornerShape(6.dp)) { showSourceDrawer = false }.padding(horizontal = 10.dp, vertical = 4.dp)) {
                         Text("完成", color = CineDeckColors.TextSecondary, fontSize = 12.sp)
                     }
                 }
@@ -693,7 +731,7 @@ fun IjkPlayerScreen(
                     itemsIndexed(allLines) { idx, line ->
                         val selected = idx == activeLineIdx
                         Row(
-                            modifier = Modifier.fillMaxWidth().tvFocusClickable(shape = CircleShape, focusScale = 1.03f) {
+                            modifier = Modifier.fillMaxWidth().tvFocusClickable(shape = RoundedCornerShape(6.dp), focusScale = 1.03f) {
                                 if (idx != activeLineIdx) { pendingResumeSec = positionSec; activeLineIdx = idx }
                                 showSourceDrawer = false
                             }.liquidGlassPill(selected = selected).padding(horizontal = 14.dp, vertical = 10.dp),
@@ -708,69 +746,43 @@ fun IjkPlayerScreen(
         }
 
         if (showControls) {
+            val consoleShape = RoundedCornerShape(8.dp)
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 24.dp, vertical = 18.dp)
-                    .liquidGlassSurface(RoundedCornerShape(26.dp), elevated = true)
-                    .padding(horizontal = 18.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(horizontal = 24.dp, vertical = 14.dp)
+                    .clip(consoleShape)
+                    .background(Color(0xEB14110F))
+                    .border(1.dp, CineDeckColors.StrongBorder, consoleShape)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val seekFocusBrush = remember { Brush.linearGradient(listOf(Color(0xFF7DD3FC), Color.White, Color(0xFF38BDF8))) }
                 var trackWidthPx by remember { mutableIntStateOf(1) }
+                val displayPos = if ((isSeeking || dpadSeeking) && durationSec > 0) seekSliderValue * durationSec else positionSec
 
-                Row(
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(ijkFormatTime(displayPos), color = CineDeckColors.AccentGold, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (netSpeedBytes > 1024.0) {
+                            Text(ijkFormatSpeed(netSpeedBytes), color = CineDeckColors.AccentAmber, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                        }
+                        Text(if (durationSec > 0) ijkFormatTime(durationSec) else "--:--", color = CineDeckColors.TextSecondary, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                    }
+                }
+
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(42.dp)
-                        .clip(CircleShape)
-                        .then(if (isSliderFocused) Modifier.background(Color(0xFF38BDF8).copy(alpha = 0.16f)).border(2.2.dp, seekFocusBrush, CircleShape) else Modifier)
-                        .onPreviewKeyEvent { event ->
-                            if (event.type == KeyEventType.KeyDown) {
-                                when (event.nativeKeyEvent.keyCode) {
-                                    AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
-                                        if (durationSec > 0.0) {
-                                            val step = (5.0 / durationSec).toFloat().coerceIn(0.008f, 0.12f)
-                                            dpadSeeking = true
-                                            seekSliderValue = (seekSliderValue + step).coerceIn(0f, 1f)
-                                            dpadSeekTick++
-                                        }
-                                        true
-                                    }
-                                    AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
-                                        if (durationSec > 0.0) {
-                                            val step = (5.0 / durationSec).toFloat().coerceIn(0.008f, 0.12f)
-                                            dpadSeeking = true
-                                            seekSliderValue = (seekSliderValue - step).coerceIn(0f, 1f)
-                                            dpadSeekTick++
-                                        }
-                                        true
-                                    }
-                                    AndroidKeyEvent.KEYCODE_DPAD_CENTER, AndroidKeyEvent.KEYCODE_ENTER -> {
-                                        if (dpadSeeking) commitSeek(seekSliderValue)
-                                        else {
-                                            isPaused = !isPaused
-                                            if (isPaused) runCatching { playerRef.value?.pause() } else runCatching { playerRef.value?.start() }
-                                        }
-                                        true
-                                    }
-                                    else -> false
-                                }
-                            } else false
-                        }
-                        .focusRequester(seekFocusRequester)
-                        .focusable(interactionSource = sliderInteractionSource)
-                        .padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        .height(26.dp)
+                        .padding(horizontal = 6.dp),
+                    contentAlignment = Alignment.CenterStart
                 ) {
-                    Text(ijkFormatTime(if ((isSeeking || dpadSeeking) && durationSec > 0) seekSliderValue * durationSec else positionSec), color = CineDeckColors.TextPrimary, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                     Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .height(28.dp)
+                            .fillMaxWidth()
+                            .height(22.dp)
                             .onSizeChanged { trackWidthPx = it.width.coerceAtLeast(1) }
                             .pointerInput(Unit) {
                                 detectTapGestures { offset ->
@@ -788,39 +800,37 @@ fun IjkPlayerScreen(
                             },
                         contentAlignment = Alignment.CenterStart
                     ) {
-                        Box(Modifier.fillMaxWidth().height(if (isSliderFocused) 6.dp else 4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.20f)))
-                        Box(Modifier.fillMaxWidth(seekSliderValue.coerceIn(0f, 1f)).height(if (isSliderFocused) 6.dp else 4.dp).clip(CircleShape).background(if (isSliderFocused) Color(0xFF7DD3FC) else Color.White))
-                        val thumbSize = if (isSliderFocused || isSeeking || dpadSeeking) 16.dp else 12.dp
-                        val thumbOffsetX = with(androidx.compose.ui.platform.LocalDensity.current) {
-                            ((trackWidthPx * seekSliderValue.coerceIn(0f, 1f)) - (thumbSize.toPx() / 2f))
-                                .coerceIn(0f, (trackWidthPx - thumbSize.toPx()).coerceAtLeast(0f))
+                        val trackH = if (isSliderFocused) 8.dp else 6.dp
+                        Box(Modifier.fillMaxWidth().height(trackH).clip(RoundedCornerShape(3.dp)).background(Color(0xFF2C2520)).border(0.8.dp, CineDeckColors.HairlineBorder, RoundedCornerShape(3.dp)))
+                        Box(Modifier.fillMaxWidth(seekSliderValue.coerceIn(0f, 1f)).height(trackH).clip(RoundedCornerShape(3.dp)).background(Brush.horizontalGradient(listOf(CineDeckColors.AccentAmber, CineDeckColors.AccentGold))))
+                        val needleW = if (isSliderFocused || isSeeking || dpadSeeking) 5.dp else 4.dp
+                        val needleH = if (isSliderFocused || isSeeking || dpadSeeking) 18.dp else 14.dp
+                        val needleOffsetX = with(androidx.compose.ui.platform.LocalDensity.current) {
+                            ((trackWidthPx * seekSliderValue.coerceIn(0f, 1f)) - (needleW.toPx() / 2f))
+                                .coerceIn(0f, (trackWidthPx - needleW.toPx()).coerceAtLeast(0f))
                                 .toDp()
                         }
-                        Box(Modifier.offset(x = thumbOffsetX).size(thumbSize).clip(CircleShape).background(if (isSliderFocused) Color(0xFFBAE6FD) else Color.White).border(if (isSliderFocused) 2.dp else 1.dp, Color.White, CircleShape))
+                        Box(Modifier.offset(x = needleOffsetX).width(needleW).height(needleH).clip(RoundedCornerShape(2.dp)).background(CineDeckColors.AccentGold))
                     }
-                    if (netSpeedBytes > 1024.0) {
-                        Text(ijkFormatSpeed(netSpeedBytes), color = Color(0xFF7DD3FC), fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                    }
-                    Text(if (durationSec > 0) ijkFormatTime(durationSec) else "--:--", color = CineDeckColors.TextSecondary, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                 }
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(
-                            modifier = Modifier.size(40.dp).tvFocusClickable(shape = CircleShape) {
+                            modifier = Modifier.size(40.dp).focusRequester(seekFocusRequester).tvFocusClickable(shape = RoundedCornerShape(6.dp)) {
                                 isPaused = !isPaused
                                 if (isPaused) runCatching { playerRef.value?.pause() } else runCatching { playerRef.value?.start() }
                             }.liquidGlassPill(selected = true),
                             contentAlignment = Alignment.Center
                         ) { Icon(if (isPaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause, contentDescription = "播放/暂停", tint = CineDeckColors.DeepNight, modifier = Modifier.size(20.dp)) }
                         Box(
-                            modifier = Modifier.height(36.dp).tvFocusClickable(shape = CircleShape) {
+                            modifier = Modifier.height(36.dp).tvFocusClickable(shape = RoundedCornerShape(6.dp)) {
                                 playerRef.value?.let { p -> runCatching { p.seekTo((p.currentPosition - 10_000L).coerceAtLeast(0L)) } }
                             }.liquidGlassPill(false).padding(horizontal = 14.dp),
                             contentAlignment = Alignment.Center
                         ) { Text("-10s", color = CineDeckColors.TextPrimary, fontSize = 12.sp, fontFamily = FontFamily.Monospace) }
                         Box(
-                            modifier = Modifier.height(36.dp).tvFocusClickable(shape = CircleShape) {
+                            modifier = Modifier.height(36.dp).tvFocusClickable(shape = RoundedCornerShape(6.dp)) {
                                 playerRef.value?.let { p -> runCatching { p.seekTo((p.currentPosition + 10_000L).coerceAtLeast(0L)) } }
                             }.liquidGlassPill(false).padding(horizontal = 14.dp),
                             contentAlignment = Alignment.Center
@@ -831,31 +841,31 @@ fun IjkPlayerScreen(
                         val epList = currentLine?.episodes ?: emptyList()
                         if (epList.size > 1) {
                             Box(
-                                modifier = Modifier.height(36.dp).tvFocusClickable(shape = CircleShape) {
+                                modifier = Modifier.height(36.dp).tvFocusClickable(shape = RoundedCornerShape(6.dp)) {
                                     showSourceDrawer = false; showToolsDrawer = false; showEpisodeDrawer = !showEpisodeDrawer
                                 }.liquidGlassPill(false).padding(horizontal = 12.dp),
                                 contentAlignment = Alignment.Center
                             ) { Text(if (isLive) "换台" else "选集", color = CineDeckColors.TextPrimary, fontSize = 12.sp) }
                             Box(
-                                modifier = Modifier.height(36.dp).tvFocusClickable(shape = CircleShape) { switchToNextEpisode(false) }
+                                modifier = Modifier.height(36.dp).tvFocusClickable(shape = RoundedCornerShape(6.dp)) { switchToNextEpisode(false) }
                                     .liquidGlassPill(false).padding(horizontal = 12.dp),
                                 contentAlignment = Alignment.Center
                             ) { Text(if (isLive) "下一台" else "下一集", color = CineDeckColors.TextPrimary, fontSize = 12.sp) }
                         }
                         if (!isLive) {
                             Box(
-                                modifier = Modifier.height(36.dp).tvFocusClickable(shape = CircleShape) { danmakuEnabled = !danmakuEnabled }
+                                modifier = Modifier.height(36.dp).tvFocusClickable(shape = RoundedCornerShape(6.dp)) { danmakuEnabled = !danmakuEnabled }
                                     .liquidGlassPill(selected = danmakuEnabled).padding(horizontal = 12.dp),
                                 contentAlignment = Alignment.Center
                             ) { Text(if (danmakuEnabled) "弹幕 开" else "弹幕", color = if (danmakuEnabled) CineDeckColors.DeepNight else CineDeckColors.TextPrimary, fontSize = 12.sp) }
                             Box(
-                                modifier = Modifier.height(36.dp).tvFocusClickable(shape = CircleShape) {
+                                modifier = Modifier.height(36.dp).tvFocusClickable(shape = RoundedCornerShape(6.dp)) {
                                     showSourceDrawer = false; showEpisodeDrawer = false; showToolsDrawer = !showToolsDrawer
                                 }.liquidGlassPill(selected = showToolsDrawer).padding(horizontal = 12.dp),
                                 contentAlignment = Alignment.Center
                             ) { Text("片头尾", color = if (showToolsDrawer) CineDeckColors.DeepNight else CineDeckColors.TextPrimary, fontSize = 12.sp) }
                             Box(
-                                modifier = Modifier.height(36.dp).tvFocusClickable(shape = CircleShape) {
+                                modifier = Modifier.height(36.dp).tvFocusClickable(shape = RoundedCornerShape(6.dp)) {
                                     speedIdx = (speedIdx + 1) % speeds.size
                                     runCatching { playerRef.value?.setSpeed(speeds[speedIdx]) }
                                 }.liquidGlassPill(false).padding(horizontal = 12.dp),
@@ -863,7 +873,7 @@ fun IjkPlayerScreen(
                             ) { Text("${speeds[speedIdx]}x", color = CineDeckColors.TextPrimary, fontSize = 12.sp, fontFamily = FontFamily.Monospace) }
                         }
                         Box(
-                            modifier = Modifier.height(36.dp).tvFocusClickable(shape = CircleShape) {
+                            modifier = Modifier.height(36.dp).tvFocusClickable(shape = RoundedCornerShape(6.dp)) {
                                 showEpisodeDrawer = false; showToolsDrawer = false; showSourceDrawer = !showSourceDrawer
                             }.liquidGlassPill(false).padding(horizontal = 12.dp),
                             contentAlignment = Alignment.Center

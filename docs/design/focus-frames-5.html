@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>PrismCine · 5 款遥控器选择框设计对比</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    width: 1920px; height: 1080px; overflow: hidden;
+    background: radial-gradient(ellipse at 50% 25%, #231C16 0%, #14110F 72%);
+    color: #F5EFE6;
+    font-family: "Microsoft YaHei UI", "PingFang SC", sans-serif;
+    padding: 46px 56px;
+    display: flex; flex-direction: column; justify-content: space-between;
+  }
+  .header {
+    display: flex; justify-content: space-between; align-items: flex-end;
+    border-bottom: 1px solid #332C26; padding-bottom: 20px;
+  }
+  .header h1 { font-family: "STSong", "SimSun", Georgia, serif; font-size: 38px; letter-spacing: 0.04em; }
+  .header p { color: #A89F91; font-size: 17px; margin-top: 6px; }
+  .badge {
+    font-family: Consolas, monospace; font-size: 14px; color: #FFD166;
+    background: rgba(245,158,11,0.14); border: 1px solid rgba(245,158,11,0.5);
+    padding: 8px 16px; border-radius: 6px;
+  }
+
+  .grid {
+    display: grid; grid-template-columns: repeat(5, 1fr); gap: 34px;
+    flex: 1; align-items: center; padding: 20px 0;
+  }
+  .col {
+    background: rgba(30,26,23,0.72); border: 1px solid #332C26; border-radius: 12px;
+    padding: 24px 22px 26px; height: 100%;
+    display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+  }
+  .col-head { text-align: center; }
+  .col-num {
+    font-family: Consolas, monospace; font-size: 13px; color: #F59E0B;
+    letter-spacing: 0.1em;
+  }
+  .col-title { font-size: 22px; font-weight: 700; margin-top: 6px; color: #F5EFE6; }
+  .col-sub { font-size: 13px; color: #A89F91; margin-top: 6px; line-height: 1.5; min-height: 40px; }
+
+  /* 公共海报卡 */
+  .poster-wrap { position: relative; width: 228px; height: 332px; display: flex; align-items: center; justify-content: center; }
+  .poster {
+    position: relative; width: 212px; height: 314px; border-radius: 8px;
+    background: #1E1A17; overflow: hidden;
+    display: flex; flex-direction: column;
+    box-shadow: 0 18px 40px rgba(0,0,0,0.65);
+  }
+  .art {
+    flex: 1; position: relative;
+    background:
+      radial-gradient(circle at 65% 28%, rgba(255,209,102,0.72), transparent 36%),
+      linear-gradient(155deg, #3C2214 0%, #8C4A1C 44%, #1A1412 100%);
+    padding: 10px; display: flex; flex-direction: column; justify-content: space-between;
+  }
+  .frame-tag {
+    align-self: flex-start;
+    font-family: Consolas, monospace; font-size: 12px; color: #FFD166;
+    background: rgba(20,17,15,0.82); border: 1px solid rgba(255,209,102,0.35);
+    padding: 2px 7px; border-radius: 3px;
+  }
+  .art-title {
+    font-family: "STSong", Georgia, serif; font-size: 26px; font-weight: 700;
+    color: rgba(245,239,230,0.92); text-shadow: 0 2px 12px rgba(0,0,0,0.7);
+  }
+  .meta {
+    padding: 11px 12px; background: #1E1A17; border-top: 1px solid #332C26;
+  }
+  .meta-t { font-size: 15px; font-weight: 600; color: #F5EFE6; }
+  .meta-s { font-family: Consolas, monospace; font-size: 12px; color: #A89F91; margin-top: 3px; }
+
+  /* 公共示例按钮 */
+  .btn-wrap { position: relative; width: 212px; height: 52px; display: flex; align-items: center; justify-content: center; }
+  .sample-btn {
+    width: 196px; height: 44px; border-radius: 6px;
+    background: #27221E; border: 1px solid #332C26;
+    color: #F5EFE6; font-size: 15px; font-weight: 600;
+    display: flex; align-items: center; justify-content: center;
+  }
+
+  /* 款式 1：徕卡纯角标（无整圈细线，仅四角锐利 L 括号） */
+  .s1-card::before, .s1-card::after, .s1-btn::before, .s1-btn::after {
+    content: ""; position: absolute; pointer-events: none;
+  }
+  .corner {
+    position: absolute; width: 22px; height: 22px; border-color: #FFD166; border-style: solid;
+    filter: drop-shadow(0 0 6px rgba(245,158,11,0.95));
+  }
+  .c-tl { top: 0; left: 0; border-width: 3.5px 0 0 3.5px; }
+  .c-tr { top: 0; right: 0; border-width: 3.5px 3.5px 0 0; }
+  .c-bl { bottom: 0; left: 0; border-width: 0 0 3.5px 3.5px; }
+  .c-br { bottom: 0; right: 0; border-width: 0 3.5px 3.5px 0; }
+  .corner.sm { width: 12px; height: 12px; border-width: 2.5px; }
+  .corner.sm.c-tl { border-width: 2.5px 0 0 2.5px; }
+  .corner.sm.c-tr { border-width: 2.5px 2.5px 0 0; }
+  .corner.sm.c-bl { border-width: 0 0 2.5px 2.5px; }
+  .corner.sm.c-br { border-width: 0 2.5px 2.5px 0; }
+
+  /* 款式 2：钨丝双层柔光环 */
+  .s2-poster {
+    border: 3px solid #FFD166;
+    box-shadow: 0 0 0 4px rgba(245,158,11,0.34), 0 0 28px rgba(245,158,11,0.62), 0 18px 40px rgba(0,0,0,0.7);
+  }
+  .s2-btn {
+    border: 2.5px solid #FFD166;
+    box-shadow: 0 0 0 3px rgba(245,158,11,0.32), 0 0 18px rgba(245,158,11,0.55);
+    background: rgba(245,158,11,0.16); color: #FFD166;
+  }
+
+  /* 款式 3：35mm 胶片齿孔框 */
+  .s3-frame {
+    position: relative; padding: 6px 12px; border-radius: 10px;
+    border: 2px solid #F59E0B;
+    background: rgba(245,158,11,0.08);
+    box-shadow: 0 0 20px rgba(245,158,11,0.32);
+  }
+  .sprockets {
+    position: absolute; top: 14px; bottom: 14px; width: 5px;
+    background: repeating-linear-gradient(180deg, #FFD166 0 8px, transparent 8px 18px);
+    opacity: 0.9;
+  }
+  .sprockets.left { left: 3px; }
+  .sprockets.right { right: 3px; }
+  .rec-dot {
+    position: absolute; top: -5px; left: 50%; transform: translateX(-50%);
+    width: 10px; height: 10px; border-radius: 50%;
+    background: #D93829; border: 2px solid #FFD166; box-shadow: 0 0 10px #D93829;
+  }
+  .s3-btn {
+    border: 2px solid #F59E0B;
+    background: repeating-linear-gradient(90deg, rgba(245,158,11,0.16) 0 10px, rgba(20,17,15,0.6) 10px 14px);
+    color: #FFD166;
+  }
+
+  /* 款式 4：象牙白留白画框（3px 深色呼吸间隙 + 象牙白锐框 + 底部琥珀短条） */
+  .s4-outer {
+    padding: 5px; border-radius: 12px;
+    border: 3px solid #F5EFE6;
+    background: #14110F;
+    box-shadow: 0 14px 36px rgba(0,0,0,0.75);
+    position: relative;
+  }
+  .s4-bar {
+    position: absolute; bottom: -4px; left: 50%; transform: translateX(-50%);
+    width: 56px; height: 5px; border-radius: 3px;
+    background: #F59E0B; box-shadow: 0 0 12px #F59E0B;
+  }
+  .s4-btn-outer {
+    padding: 3px; border-radius: 9px; border: 2.5px solid #F5EFE6; background: #14110F; position: relative;
+  }
+
+  /* 款式 5：影院底部聚光灯条 */
+  .s5-wrap { position: relative; display: flex; flex-direction: column; align-items: center; }
+  .s5-poster {
+    border: 1.5px solid rgba(255,209,102,0.55);
+    transform: translateY(-6px);
+    box-shadow: 0 22px 36px -6px rgba(245,158,11,0.42), 0 16px 32px rgba(0,0,0,0.75);
+  }
+  .s5-light {
+    width: 148px; height: 5px; border-radius: 4px; margin-top: 4px;
+    background: linear-gradient(90deg, transparent, #FFD166, #F59E0B, #FFD166, transparent);
+    box-shadow: 0 0 16px 3px rgba(245,158,11,0.85);
+  }
+  .s5-btn {
+    border: 1.5px solid rgba(255,209,102,0.6);
+    background: linear-gradient(180deg, #27221E, rgba(245,158,11,0.22));
+    box-shadow: 0 8px 18px -2px rgba(245,158,11,0.48);
+    color: #FFD166;
+  }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <h1>PrismCine · 电视遥控器选择框（Focus Frame）5 款设计方案</h1>
+      <p>专为「柯达 35mm 胶片暗房」定制 · 每款均展示在「电影海报卡」与「操作按钮」上的实际选中状态</p>
+    </div>
+    <div class="badge">SUITE G · 5 FOCUS STYLES · 1920×1080</div>
+  </div>
+
+  <div class="grid">
+    <!-- 款式 1 -->
+    <div class="col">
+      <div class="col-head">
+        <div class="col-num">OPTION 01</div>
+        <div class="col-title">徕卡纯角标取景器</div>
+        <div class="col-sub">去掉整圈框线，仅保留四角底片金 L 型括号，零遮挡最纯净</div>
+      </div>
+      <div class="poster-wrap">
+        <span class="corner c-tl"></span><span class="corner c-tr"></span>
+        <span class="corner c-bl"></span><span class="corner c-br"></span>
+        <div class="poster">
+          <div class="art"><span class="frame-tag">01A</span><div class="art-title">沙丘 2</div></div>
+          <div class="meta"><div class="meta-t">沙丘：第二部</div><div class="meta-s">2024 · ★ 8.5 · 4K</div></div>
+        </div>
+      </div>
+      <div class="btn-wrap">
+        <span class="corner sm c-tl"></span><span class="corner sm c-tr"></span>
+        <span class="corner sm c-bl"></span><span class="corner sm c-br"></span>
+        <div class="sample-btn">▶ 立即播放</div>
+      </div>
+    </div>
+
+    <!-- 款式 2 -->
+    <div class="col">
+      <div class="col-head">
+        <div class="col-num">OPTION 02</div>
+        <div class="col-title">钨丝双层柔光环</div>
+        <div class="col-sub">高辨识度底片金实框 + 柔和琥珀外发光，4 米外一眼锁焦</div>
+      </div>
+      <div class="poster-wrap">
+        <div class="poster s2-poster">
+          <div class="art"><span class="frame-tag">01A</span><div class="art-title">沙丘 2</div></div>
+          <div class="meta"><div class="meta-t">沙丘：第二部</div><div class="meta-s">2024 · ★ 8.5 · 4K</div></div>
+        </div>
+      </div>
+      <div class="btn-wrap">
+        <div class="sample-btn s2-btn">▶ 立即播放</div>
+      </div>
+    </div>
+
+    <!-- 款式 3 -->
+    <div class="col">
+      <div class="col-head">
+        <div class="col-num">OPTION 03</div>
+        <div class="col-title">35mm 胶片齿孔框</div>
+        <div class="col-sub">两侧浮现微缩胶片齿孔 + 顶部暗房红曝光点，最有电影灵魂</div>
+      </div>
+      <div class="poster-wrap">
+        <div class="s3-frame">
+          <span class="rec-dot"></span>
+          <span class="sprockets left"></span>
+          <span class="sprockets right"></span>
+          <div class="poster" style="width:196px;height:300px;">
+            <div class="art"><span class="frame-tag">01A</span><div class="art-title">沙丘 2</div></div>
+            <div class="meta"><div class="meta-t">沙丘：第二部</div><div class="meta-s">2024 · ★ 8.5 · 4K</div></div>
+          </div>
+        </div>
+      </div>
+      <div class="btn-wrap">
+        <div class="sample-btn s3-btn">▶ 立即播放</div>
+      </div>
+    </div>
+
+    <!-- 款式 4 -->
+    <div class="col">
+      <div class="col-head">
+        <div class="col-num">OPTION 04</div>
+        <div class="col-title">象牙白留白画框</div>
+        <div class="col-sub">3px 深色呼吸间隙 + 极锐象牙白外框，和任何彩色海报都不撞色</div>
+      </div>
+      <div class="poster-wrap">
+        <div class="s4-outer">
+          <div class="poster" style="width:202px;height:304px;">
+            <div class="art"><span class="frame-tag">01A</span><div class="art-title">沙丘 2</div></div>
+            <div class="meta"><div class="meta-t">沙丘：第二部</div><div class="meta-s">2024 · ★ 8.5 · 4K</div></div>
+          </div>
+          <span class="s4-bar"></span>
+        </div>
+      </div>
+      <div class="btn-wrap">
+        <div class="s4-btn-outer">
+          <div class="sample-btn" style="width:186px;height:40px;border:none;">▶ 立即播放</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 款式 5 -->
+    <div class="col">
+      <div class="col-head">
+        <div class="col-num">OPTION 05</div>
+        <div class="col-title">影院底部聚光灯</div>
+        <div class="col-sub">卡片轻盈上浮 + 正下方发光钨丝舞台灯条，极简电影院氛围</div>
+      </div>
+      <div class="poster-wrap">
+        <div class="s5-wrap">
+          <div class="poster s5-poster">
+            <div class="art"><span class="frame-tag">01A</span><div class="art-title">沙丘 2</div></div>
+            <div class="meta"><div class="meta-t">沙丘：第二部</div><div class="meta-s">2024 · ★ 8.5 · 4K</div></div>
+          </div>
+          <div class="s5-light"></div>
+        </div>
+      </div>
+      <div class="btn-wrap">
+        <div class="s5-wrap">
+          <div class="sample-btn s5-btn">▶ 立即播放</div>
+          <div class="s5-light" style="width:120px;height:3px;margin-top:5px;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

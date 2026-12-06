@@ -234,7 +234,7 @@ fun MobileAppShell(
             .fillMaxSize()
             .background(
                 Brush.radialGradient(
-                    colors = listOf(Color(0xFF1F2A44), Color(0xFF101626), CineDeckColors.DeepNight)
+                    colors = listOf(Color(0xFF2B221B), Color(0xFF181411), CineDeckColors.DeepNight)
                 )
             )
             .statusBarsPadding()
@@ -483,30 +483,38 @@ fun MobileAppShell(
                 }
             }
 
-            // 底部悬浮液态玻璃胶囊 + 独立圆形搜索球
-            Row(
+            // 底部柯达暗房通栏导航条（彻底撤掉悬浮玻璃胶囊，顶部 1dp 胶片细线 + 琥珀下划线指示）
+            Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .background(CineDeckColors.DeepNight)
             ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(CineDeckColors.HairlineBorder)
+                )
                 Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .height(54.dp)
-                        .liquidGlassPill(false)
-                        .padding(horizontal = 6.dp),
+                        .fillMaxWidth()
+                        .height(58.dp)
+                        .padding(horizontal = 8.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    listOf(MobileTab.Home, MobileTab.Library, MobileTab.Live, MobileTab.Profile).forEach { tab ->
+                    listOf(MobileTab.Home, MobileTab.Library, MobileTab.Live, MobileTab.Search, MobileTab.Profile).forEach { tab ->
                         val selected = activeTab == tab
                         Box(
                             modifier = Modifier
-                                .height(40.dp)
-                                .liquidGlassPill(selected = selected)
+                                .weight(1f)
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(
+                                    if (selected) CineDeckColors.AccentAmber.copy(alpha = 0.14f)
+                                    else Color.Transparent
+                                )
                                 .clickable {
                                     activeTab = tab
                                     if (tab == MobileTab.Profile) {
@@ -516,32 +524,26 @@ fun MobileAppShell(
                                             sites = repo.getConfiguredSites()
                                         }
                                     }
-                                }
-                                .padding(horizontal = 14.dp),
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 tab.label,
-                                color = if (selected) CineDeckColors.DeepNight else CineDeckColors.TextPrimary.copy(alpha = 0.85f),
-                                fontSize = 12.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                color = if (selected) CineDeckColors.AccentGold else CineDeckColors.TextSecondary,
+                                fontSize = 12.5.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                             )
+                            if (selected) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .width(22.dp)
+                                        .height(2.5.dp)
+                                        .background(CineDeckColors.AccentAmber)
+                                )
+                            }
                         }
                     }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(54.dp)
-                        .liquidGlassPill(selected = activeTab == MobileTab.Search)
-                        .clickable { activeTab = MobileTab.Search },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Search,
-                        contentDescription = "搜索",
-                        tint = if (activeTab == MobileTab.Search) CineDeckColors.DeepNight else CineDeckColors.TextPrimary
-                    )
                 }
             }
         }
@@ -599,7 +601,7 @@ private fun MobileHomeContent(
                     .fillMaxWidth()
                     .height(156.dp)
                     .clip(RoundedCornerShape(22.dp))
-                    .background(Brush.linearGradient(listOf(Color(hero.accentHex), Color(0xFF141C2E))))
+                    .background(Brush.linearGradient(listOf(Color(hero.accentHex), Color(0xFF1E1814))))
                     .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(22.dp))
                     .clickable { onOpenDetail(hero) }
             ) {
@@ -617,7 +619,7 @@ private fun MobileHomeContent(
                 ) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
                         Column(modifier = Modifier.weight(1f).padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text("${hero.quality} · ${hero.year}", color = Color(0xFF7DD3FC), fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                            Text("${hero.quality} · ${hero.year}", color = Color(0xFFFFD166), fontSize = 11.sp, fontFamily = FontFamily.Monospace)
                             Text(hero.title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(hero.description.ifBlank { hero.siteName }, color = Color.White.copy(alpha = 0.75f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
@@ -659,7 +661,7 @@ private fun MobilePosterCard(movie: UiMovie, onClick: () -> Unit) {
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
                 .clip(RoundedCornerShape(14.dp))
-                .background(Brush.linearGradient(listOf(Color(movie.accentHex), Color(0xFF141824))))
+                .background(Brush.linearGradient(listOf(Color(movie.accentHex), Color(0xFF1E1A17))))
                 .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
         ) {
             CinePosterImage(url = movie.posterUrl, contentDescription = movie.title, modifier = Modifier.fillMaxSize())
@@ -672,7 +674,7 @@ private fun MobilePosterCard(movie: UiMovie, onClick: () -> Unit) {
                         .background(Color.Black.copy(alpha = 0.62f))
                         .padding(horizontal = 5.dp, vertical = 2.dp)
                 ) {
-                    Text(movie.quality, color = Color(0xFF7DD3FC), fontSize = 9.sp, maxLines = 1)
+                    Text(movie.quality, color = Color(0xFFFFD166), fontSize = 9.sp, maxLines = 1)
                 }
             }
         }
@@ -719,7 +721,7 @@ private fun MobileLibraryContent(
                     .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text("⇄ $activeSiteName", color = Color(0xFF7DD3FC), fontSize = 11.sp, maxLines = 1)
+                Text("⇄ $activeSiteName", color = Color(0xFFFFD166), fontSize = 11.sp, maxLines = 1)
             }
         }
         if (showSitePicker) {
@@ -838,7 +840,7 @@ private fun MobileLibraryContent(
                             .clickable(enabled = !isLoadingMore) { onLoadMore() },
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(if (isLoadingMore) "加载中..." else "加载更多影片", color = Color(0xFF7DD3FC), fontSize = 12.sp)
+                        Text(if (isLoadingMore) "加载中..." else "加载更多影片", color = Color(0xFFFFD166), fontSize = 12.sp)
                     }
                 }
             }
@@ -961,7 +963,7 @@ private fun MobileLiveContent(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(ch.name, color = CineDeckColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(ch.group, color = Color(0xFF7DD3FC), fontSize = 11.sp)
+                        Text(ch.group, color = Color(0xFFFFD166), fontSize = 11.sp)
                     }
                     Text(
                         if (isFav) "★ 已藏" else "☆ 收藏",
@@ -1065,13 +1067,13 @@ private fun MobileSearchContent(
                             .width(56.dp)
                             .height(80.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xFF141824))
+                            .background(Color(0xFF1E1A17))
                     ) {
                         CinePosterImage(url = m.posterUrl, contentDescription = m.title, modifier = Modifier.fillMaxSize())
                     }
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(m.title, color = CineDeckColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${m.year} · ${m.category} · ${m.quality}", color = Color(0xFF7DD3FC), fontSize = 11.sp)
+                        Text("${m.year} · ${m.category} · ${m.quality}", color = Color(0xFFFFD166), fontSize = 11.sp)
                         Text(m.siteName, color = CineDeckColors.TextMuted, fontSize = 11.sp, maxLines = 1)
                     }
                 }
@@ -1145,14 +1147,14 @@ private fun MobileDetailScreen(
                     .width(104.dp)
                     .height(148.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFF141824))
+                    .background(Color(0xFF1E1A17))
                     .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
             ) {
                 CinePosterImage(url = movie.posterUrl, contentDescription = movie.title, modifier = Modifier.fillMaxSize())
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(movie.title, color = CineDeckColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text("${movie.year} · ${movie.category} · ${movie.quality}", color = Color(0xFF7DD3FC), fontSize = 12.sp)
+                Text("${movie.year} · ${movie.category} · ${movie.quality}", color = Color(0xFFFFD166), fontSize = 12.sp)
                 Text(description.ifBlank { "暂无简介" }, color = CineDeckColors.TextSecondary, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 Box(
                     modifier = Modifier
@@ -1300,7 +1302,7 @@ private fun MobileProfileContent(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(m.title, color = CineDeckColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(m.lastTimeText.ifBlank { "点击继续观看" }, color = Color(0xFF7DD3FC), fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                                    Text(m.lastTimeText.ifBlank { "点击继续观看" }, color = Color(0xFFFFD166), fontSize = 11.sp, fontFamily = FontFamily.Monospace)
                                 }
                                 Text("续播", color = CineDeckColors.TextPrimary, fontSize = 12.sp)
                             }
@@ -1386,7 +1388,7 @@ private fun MobileProfileContent(
                                     }
                                 }.padding(horizontal = 12.dp),
                                 contentAlignment = Alignment.Center
-                            ) { Text(if (isBenchmarking) "测速中..." else "⚡ 全站测速", color = Color(0xFF7DD3FC), fontSize = 11.sp) }
+                            ) { Text(if (isBenchmarking) "测速中..." else "⚡ 全站测速", color = Color(0xFFFFD166), fontSize = 11.sp) }
                         }
                         if (statusText.isNotBlank()) {
                             Text(statusText, color = CineDeckColors.StatusHealthy, fontSize = 11.sp)
@@ -1461,13 +1463,6 @@ private fun MobileProfileContent(
                                 contentAlignment = Alignment.Center
                             ) { Text("保存", color = CineDeckColors.DeepNight, fontSize = 12.sp) }
                         }
-                        Column {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("液态玻璃通透度", color = CineDeckColors.TextPrimary, fontSize = 13.sp)
-                                Text("${glassOpacity}%", color = CineDeckColors.TextSecondary, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-                            }
-                            Slider(value = glassOpacity.toFloat(), onValueChange = { onGlassOpacityChange(it.toInt()) }, valueRange = 18f..82f)
-                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Box(
                                 modifier = Modifier.weight(1f).height(36.dp).liquidGlassPill(false).clickable {
@@ -1520,7 +1515,7 @@ private fun MobileProfileContent(
                             }
                         }
                         if (updateStatus.isNotBlank()) {
-                            Text(updateStatus, color = Color(0xFF7DD3FC), fontSize = 11.sp)
+                            Text(updateStatus, color = Color(0xFFFFD166), fontSize = 11.sp)
                         }
                     }
                 }

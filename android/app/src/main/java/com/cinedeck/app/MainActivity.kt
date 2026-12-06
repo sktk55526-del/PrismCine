@@ -213,9 +213,9 @@ class MainActivity : ComponentActivity() {
                                 .background(
                                     Brush.radialGradient(
                                         colors = listOf(
-                                            Color(0xFF16233D),
-                                            Color(0xFF0B1120),
-                                            Color(0xFF06080F)
+                                            Color(0xFF332316),
+                                            Color(0xFF1E1814),
+                                            Color(0xFF14110F)
                                         )
                                     )
                                 ),
@@ -232,14 +232,14 @@ class MainActivity : ComponentActivity() {
                                 )
                                 Text(
                                     text = "PrismCine",
-                                    color = Color(0xFFF8FAFC),
+                                    color = Color(0xFFF5EFE6),
                                     fontSize = 28.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     letterSpacing = 2.sp
                                 )
                                 Text(
                                     text = "棱镜影视",
-                                    color = Color(0xFF94A3B8),
+                                    color = Color(0xFFA89F91),
                                     fontSize = 13.sp,
                                     letterSpacing = 4.sp
                                 )

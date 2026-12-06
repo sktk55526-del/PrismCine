@@ -1,0 +1,856 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>PrismCine · 方案 G 柯达 35mm 胶片暗房 · 8 屏全套交互设计稿</title>
+<style>
+  :root {
+    --bg-canvas: #14110F;
+    --bg-surface: #1E1A17;
+    --bg-elevated: #27221E;
+    --border-hair: #332C26;
+    --border-strong: #4A4037;
+    --amber: #F59E0B;
+    --gold: #FFD166;
+    --ruby: #D93829;
+    --sage: #4ADE80;
+    --ink-1: #F5EFE6;
+    --ink-2: #A89F91;
+    --ink-3: #6E655A;
+    --font-sans: "PingFang SC", "Microsoft YaHei UI", "Noto Sans SC", system-ui, sans-serif;
+    --font-serif: "Songti SC", "STSong", "Noto Serif SC", Georgia, serif;
+    --font-mono: "JetBrains Mono", "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    background: #0B0908;
+    color: var(--ink-1);
+    font-family: var(--font-sans);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* 顶部设计稿切换控制栏（非 TV 画面本身） */
+  .studio-bar {
+    position: sticky; top: 0; z-index: 100;
+    background: rgba(11, 9, 8, 0.94);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border-hair);
+    padding: 12px 24px;
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    flex-wrap: wrap;
+  }
+  .studio-title {
+    display: flex; align-items: center; gap: 10px;
+    font-size: 13px; letter-spacing: 0.04em; color: var(--ink-2);
+  }
+  .studio-badge {
+    background: rgba(245, 158, 11, 0.14);
+    border: 1px solid rgba(245, 158, 11, 0.45);
+    color: var(--gold);
+    font-family: var(--font-mono);
+    font-size: 11px; padding: 3px 8px; border-radius: 4px;
+  }
+  .screen-switcher {
+    display: flex; gap: 6px; flex-wrap: wrap;
+  }
+  .screen-btn {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-hair);
+    color: var(--ink-2);
+    font-family: var(--font-sans);
+    font-size: 12px; padding: 6px 12px; border-radius: 6px;
+    cursor: pointer; transition: all .15s ease;
+  }
+  .screen-btn:hover { border-color: var(--amber); color: var(--ink-1); }
+  .screen-btn.active {
+    background: var(--amber); color: #14110F; border-color: var(--amber);
+    font-weight: 600;
+  }
+  .mode-btn {
+    background: transparent; border: 1px solid var(--border-strong);
+    color: var(--gold); font-family: var(--font-mono); font-size: 11px;
+    padding: 6px 10px; border-radius: 6px; cursor: pointer;
+  }
+  .mode-btn:hover { background: rgba(245,158,11,.12); }
+
+  /* 画布舞台 */
+  .stage {
+    padding: 28px 24px 48px;
+    display: flex; flex-direction: column; align-items: center; gap: 28px;
+  }
+  .stage.grid-all {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(600px, 1fr));
+    gap: 24px;
+    max-width: 1680px;
+    margin: 0 auto;
+    align-items: start;
+  }
+
+  .tv-wrapper {
+    width: 100%;
+    max-width: 1200px;
+    display: none;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .tv-wrapper.visible, .stage.grid-all .tv-wrapper { display: flex; }
+
+  .frame-caption {
+    display: flex; justify-content: space-between; align-items: center;
+    font-family: var(--font-mono); font-size: 12px; color: var(--ink-2);
+    padding: 0 4px;
+  }
+  .frame-caption strong { color: var(--gold); font-family: var(--font-sans); font-size: 14px; }
+
+  /* 16:9 柯达 35mm 电视屏幕容器 */
+  .tv-screen {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-strong);
+    border-radius: 14px;
+    overflow: hidden;
+    box-shadow: 0 28px 80px rgba(0,0,0,0.68), inset 0 0 0 1px rgba(255,209,102,0.06);
+    display: flex;
+    flex-direction: column;
+  }
+  /* 极细腻 35mm 胶片颗粒与暗角 */
+  .tv-screen::before {
+    content: "";
+    position: absolute; inset: 0; pointer-events: none; z-index: 20;
+    background: radial-gradient(ellipse at center, transparent 58%, rgba(0,0,0,0.42) 100%);
+  }
+  /* 顶部极细胶片齿孔装饰线 */
+  .sprocket-strip {
+    height: 6px; width: 100%;
+    background: repeating-linear-gradient(90deg, transparent 0 18px, rgba(245,158,11,0.12) 18px 26px);
+    border-bottom: 1px solid rgba(255,209,102,0.08);
+    flex-shrink: 0;
+  }
+
+  /* 通用 TV 顶部导航栏 */
+  .tv-topbar {
+    position: relative; z-index: 5;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 28px 10px;
+    border-bottom: 1px solid rgba(51, 44, 38, 0.75);
+    background: linear-gradient(180deg, rgba(20,17,15,0.95), rgba(20,17,15,0.65));
+  }
+  .brand-cluster { display: flex; align-items: center; gap: 12px; }
+  .brand-pill {
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 12px; border-radius: 6px;
+    background: var(--bg-surface); border: 1px solid var(--border-hair);
+    font-weight: 600; font-size: 13px; letter-spacing: 0.03em;
+  }
+  .prism-mark {
+    width: 14px; height: 14px;
+    background: linear-gradient(135deg, var(--gold), var(--amber), var(--ruby));
+    clip-path: polygon(50% 4%, 96% 92%, 4% 92%);
+  }
+  .source-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 6px 12px; border-radius: 6px;
+    background: rgba(245, 158, 11, 0.12);
+    border: 1px solid rgba(245, 158, 11, 0.45);
+    color: var(--gold); font-size: 12px; font-weight: 500;
+  }
+  .nav-tabs { display: flex; align-items: center; gap: 6px; }
+  .nav-tab {
+    position: relative;
+    padding: 6px 14px; font-size: 13px; color: var(--ink-2);
+    border-radius: 6px; cursor: pointer;
+  }
+  .nav-tab.active {
+    color: var(--ink-1); font-weight: 600;
+    background: rgba(245, 158, 11, 0.12);
+  }
+  .nav-tab.active::after {
+    content: ""; position: absolute; left: 12px; right: 12px; bottom: 0;
+    height: 2px; background: var(--amber); box-shadow: 0 0 8px var(--amber);
+  }
+  .status-hud {
+    display: flex; align-items: center; gap: 10px;
+    font-family: var(--font-mono); font-size: 11px; color: var(--ink-2);
+    background: var(--bg-surface); border: 1px solid var(--border-hair);
+    padding: 5px 11px; border-radius: 6px;
+  }
+  .dot-green { width: 7px; height: 7px; border-radius: 50%; background: var(--sage); box-shadow: 0 0 6px var(--sage); }
+  .dot-ruby { width: 7px; height: 7px; border-radius: 50%; background: var(--ruby); box-shadow: 0 0 8px var(--ruby); }
+
+  /* 光学取景器四角焦点框 [ ] —— 方案 G 灵魂元素 */
+  .vf-focus {
+    position: relative;
+    transform: translateY(-2px) scale(1.025);
+    box-shadow: 0 12px 30px rgba(0,0,0,0.6), 0 0 0 1px rgba(245,158,11,0.55);
+    z-index: 4;
+  }
+  .vf-focus::before, .vf-focus::after {
+    content: ""; position: absolute; pointer-events: none; z-index: 6;
+    width: 14px; height: 14px;
+    border-color: var(--amber); border-style: solid;
+    filter: drop-shadow(0 0 4px rgba(245,158,11,0.85));
+  }
+  .vf-focus::before { top: -4px; left: -4px; border-width: 2.5px 0 0 2.5px; }
+  .vf-focus::after  { bottom: -4px; right: -4px; border-width: 0 2.5px 2.5px 0; }
+
+  .tv-body {
+    position: relative; z-index: 2;
+    flex: 1; padding: 16px 28px 18px;
+    display: flex; flex-direction: column; gap: 14px;
+    overflow: hidden;
+  }
+
+  /* 通用按钮与胶囊 */
+  .btn-amber {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: var(--amber); color: #14110F;
+    font-weight: 700; font-size: 12.5px;
+    padding: 8px 18px; border-radius: 6px; border: 1px solid var(--gold);
+  }
+  .btn-ghost {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: rgba(30,26,23,0.85); color: var(--ink-1);
+    font-size: 12.5px; padding: 8px 16px; border-radius: 6px;
+    border: 1px solid var(--border-strong);
+  }
+  .chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 4px 11px; border-radius: 4px;
+    background: var(--bg-surface); border: 1px solid var(--border-hair);
+    color: var(--ink-2); font-size: 11.5px;
+  }
+  .chip.active {
+    background: rgba(245,158,11,0.18); border-color: var(--amber);
+    color: var(--gold); font-weight: 600;
+  }
+  .mono-tag {
+    font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.06em;
+    color: var(--amber);
+  }
+
+  /* 海报卡片（35mm 底片画幅） */
+  .poster-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-hair);
+    border-radius: 7px;
+    overflow: hidden;
+    display: flex; flex-direction: column;
+    transition: transform .15s ease;
+  }
+  .poster-art {
+    position: relative; width: 100%; aspect-ratio: 2 / 2.65;
+    display: flex; flex-direction: column; justify-content: space-between;
+    padding: 7px;
+  }
+  .poster-art.p1 { background: linear-gradient(150deg, #3A2518 0%, #7C3E18 45%, #16110E 100%); }
+  .poster-art.p2 { background: linear-gradient(150deg, #162B3A 0%, #2C5364 48%, #101417 100%); }
+  .poster-art.p3 { background: linear-gradient(150deg, #3D1A1D 0%, #8A2C2A 46%, #170F0E 100%); }
+  .poster-art.p4 { background: linear-gradient(150deg, #1E2E26 0%, #3E6050 48%, #101613 100%); }
+  .poster-art.p5 { background: linear-gradient(150deg, #2C223B 0%, #5B3E7A 45%, #120F18 100%); }
+  .poster-art.p6 { background: linear-gradient(150deg, #3B2D18 0%, #8A6525 46%, #16120D 100%); }
+  .poster-top { display: flex; justify-content: space-between; align-items: center; }
+  .frame-no {
+    font-family: var(--font-mono); font-size: 9px; color: var(--gold);
+    background: rgba(20,17,15,0.78); padding: 2px 5px; border-radius: 3px;
+    border: 1px solid rgba(255,209,102,0.28);
+  }
+  .res-tag {
+    font-family: var(--font-mono); font-size: 9px; color: var(--ink-1);
+    background: rgba(217,56,41,0.85); padding: 2px 5px; border-radius: 3px;
+  }
+  .poster-meta { padding: 7px 8px; background: var(--bg-surface); }
+  .poster-title { font-size: 11.5px; font-weight: 600; color: var(--ink-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .poster-sub { font-family: var(--font-mono); font-size: 10px; color: var(--ink-2); margin-top: 2px; }
+
+  /* 1. 首页专属 Hero */
+  .hero-box {
+    position: relative; flex: 1; min-height: 0;
+    border-radius: 10px; border: 1px solid var(--border-hair);
+    background:
+      linear-gradient(90deg, #14110F 0%, rgba(20,17,15,0.92) 44%, rgba(20,17,15,0.28) 100%),
+      radial-gradient(circle at 76% 35%, rgba(245,158,11,0.42), rgba(124,45,18,0.35) 38%, #1A1411 78%);
+    padding: 20px 24px;
+    display: flex; flex-direction: column; justify-content: center; gap: 10px;
+  }
+  .hero-title { font-family: var(--font-serif); font-size: 30px; font-weight: 700; letter-spacing: 0.04em; color: var(--ink-1); }
+  .hero-desc { font-size: 12.5px; color: var(--ink-2); max-width: 52%; line-height: 1.55; }
+  .poster-row-6 { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; }
+  .poster-grid-5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+
+  /* 3. 详情页 */
+  .detail-top { display: grid; grid-template-columns: 165px 1fr; gap: 20px; align-items: start; }
+  .ep-grid { display: grid; grid-template-columns: repeat(10, 1fr); gap: 7px; }
+  .ep-cell {
+    text-align: center; padding: 7px 0; border-radius: 5px;
+    background: var(--bg-surface); border: 1px solid var(--border-hair);
+    font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-2);
+  }
+  .ep-cell.active { background: var(--amber); color: #14110F; font-weight: 700; border-color: var(--gold); }
+
+  /* 4. 播放器 */
+  .player-canvas {
+    position: relative; flex: 1;
+    background:
+      radial-gradient(circle at 42% 45%, rgba(245,158,11,0.22), transparent 46%),
+      linear-gradient(135deg, #1E1612 0%, #3A2517 48%, #110E0D 100%);
+    display: flex; flex-direction: column; justify-content: space-between;
+    padding: 16px 24px 18px;
+  }
+  .player-top-osd {
+    display: flex; justify-content: space-between; align-items: center;
+    background: rgba(20,17,15,0.72); border: 1px solid var(--border-hair);
+    padding: 8px 14px; border-radius: 8px;
+  }
+  .player-drawer {
+    position: absolute; right: 24px; top: 68px; bottom: 118px; width: 290px;
+    background: rgba(20,17,15,0.9); border: 1px solid var(--border-strong);
+    border-radius: 10px; padding: 12px;
+    display: flex; flex-direction: column; gap: 10px;
+    box-shadow: -12px 0 36px rgba(0,0,0,0.65);
+  }
+  .drawer-ep-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .player-bottom-osd {
+    background: rgba(20,17,15,0.88); border: 1px solid var(--border-strong);
+    border-radius: 10px; padding: 12px 16px;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .scrubber-track {
+    position: relative; height: 7px; border-radius: 4px;
+    background: #2C2520; border: 1px solid var(--border-hair);
+  }
+  .scrubber-fill {
+    width: 34%; height: 100%; border-radius: 4px;
+    background: linear-gradient(90deg, var(--amber), var(--gold));
+    position: relative;
+  }
+  .scrubber-head {
+    position: absolute; right: -4px; top: -4px; width: 4px; height: 14px;
+    background: var(--gold); border-radius: 2px; box-shadow: 0 0 10px var(--amber);
+  }
+
+  /* 5. 电视直播 */
+  .live-3col { display: grid; grid-template-columns: 160px 250px 1fr; gap: 14px; flex: 1; min-height: 0; }
+  .panel {
+    background: var(--bg-surface); border: 1px solid var(--border-hair);
+    border-radius: 8px; padding: 12px;
+    display: flex; flex-direction: column; gap: 8px; overflow: hidden;
+  }
+  .ch-row {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 7px 10px; border-radius: 5px;
+    background: rgba(20,17,15,0.55); border: 1px solid transparent;
+    font-size: 12px;
+  }
+  .ch-row.active {
+    background: rgba(245,158,11,0.16); border-color: var(--amber); color: var(--gold); font-weight: 600;
+  }
+  .live-preview {
+    flex: 1; border-radius: 6px; border: 1px solid var(--border-hair);
+    background: radial-gradient(circle at 60% 40%, rgba(217,56,41,0.24), #120F0E 70%);
+    display: flex; flex-direction: column; justify-content: space-between; padding: 14px;
+  }
+
+  /* 6. 全站搜索 */
+  .search-layout { display: grid; grid-template-columns: 270px 1fr; gap: 16px; flex: 1; min-height: 0; }
+  .qr-box {
+    width: 112px; height: 112px; margin: 4px auto;
+    background: #F5EFE6; border-radius: 6px; padding: 8px;
+    display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px;
+  }
+  .qr-box span { background: #14110F; border-radius: 1px; }
+  .qr-box span.w { background: transparent; }
+
+  /* 7. 历史与收藏 */
+  .continue-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .continue-card {
+    background: var(--bg-surface); border: 1px solid var(--border-hair);
+    border-radius: 8px; overflow: hidden;
+  }
+  .continue-thumb {
+    height: 82px; padding: 10px; display: flex; flex-direction: column; justify-content: space-between;
+    background: linear-gradient(135deg, #332116, #17120F);
+  }
+  .prog-bar { height: 3px; background: #2D2621; border-radius: 2px; overflow: hidden; }
+  .prog-bar i { display: block; height: 100%; background: var(--amber); }
+
+  /* 8. 系统设置 */
+  .settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; flex: 1; }
+  .setting-row {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 9px 12px; border-radius: 6px;
+    background: rgba(20,17,15,0.65); border: 1px solid var(--border-hair);
+    font-size: 12px;
+  }
+  .toggle-pill {
+    font-family: var(--font-mono); font-size: 10.5px; padding: 3px 9px; border-radius: 4px;
+    background: rgba(245,158,11,0.2); border: 1px solid var(--amber); color: var(--gold);
+  }
+  .toggle-pill.off { background: #241F1B; border-color: var(--border-hair); color: var(--ink-3); }
+</style>
+</head>
+<body>
+
+<div class="studio-bar">
+  <div class="studio-title">
+    <span class="studio-badge">SUITE G · KODAK 35MM DARKROOM</span>
+    <span>PrismCine 全部 8 个核心界面高清交互设计稿（按左右键或点击切换）</span>
+  </div>
+  <div class="screen-switcher" id="switcher">
+    <button class="screen-btn active" data-target="s1">01 首页</button>
+    <button class="screen-btn" data-target="s2">02 片库</button>
+    <button class="screen-btn" data-target="s3">03 详情选集</button>
+    <button class="screen-btn" data-target="s4">04 播放器</button>
+    <button class="screen-btn" data-target="s5">05 电视直播</button>
+    <button class="screen-btn" data-target="s6">06 全站搜索</button>
+    <button class="screen-btn" data-target="s7">07 历史收藏</button>
+    <button class="screen-btn" data-target="s8">08 系统设置</button>
+  </div>
+  <button class="mode-btn" id="toggleGrid">平铺全部 8 屏</button>
+</div>
+
+<div class="stage" id="stage">
+
+  <!-- 01 首页 -->
+  <section class="tv-wrapper visible" id="s1">
+    <div class="frame-caption">
+      <strong>01 · 首页 Home（胶片剧照 Hero + 豆瓣 5 榜 + 取景器焦点海报墙）</strong>
+      <span>1920 × 1080 · 16:9 TV SAFE AREA</span>
+    </div>
+    <div class="tv-screen">
+      <div class="sprocket-strip"></div>
+      <div class="tv-topbar">
+        <div class="brand-cluster">
+          <div class="brand-pill"><span class="prism-mark"></span>PrismCine</div>
+        </div>
+        <div class="nav-tabs">
+          <span class="nav-tab active">首页</span><span class="nav-tab">片库</span><span class="nav-tab">直播</span><span class="nav-tab">搜索</span><span class="nav-tab">历史</span><span class="nav-tab">设置</span>
+        </div>
+        <div class="status-hud"><span class="dot-green"></span>28ms · 23:45</div>
+      </div>
+      <div class="tv-body">
+        <div class="hero-box">
+          <div class="mono-tag">FRAME 01A · 豆瓣热门 · ★ 9.1 · 4K HDR</div>
+          <div class="hero-title">银翼杀手 2049</div>
+          <div class="hero-desc">在霓虹与沙尘交织的未来洛杉矶，新一代银翼杀手 K 揭开了一段足以颠覆人类与复制人秩序的尘封秘密。</div>
+          <div style="display:flex;gap:10px;margin-top:4px;">
+            <span class="btn-amber vf-focus">▶ 立即播放</span>
+            <span class="btn-ghost">详情与选集</span>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <span class="chip active">豆瓣热门</span><span class="chip">豆瓣热剧</span><span class="chip">豆瓣动漫</span><span class="chip">豆瓣综艺</span><span class="chip">站内最新</span>
+        </div>
+        <div class="poster-row-6">
+          <div class="poster-card vf-focus"><div class="poster-art p1"><div class="poster-top"><span class="frame-no">01A</span><span class="res-tag">4K</span></div></div><div class="poster-meta"><div class="poster-title">银翼杀手 2049</div><div class="poster-sub">★ 9.1 · 科幻</div></div></div>
+          <div class="poster-card"><div class="poster-art p2"><div class="poster-top"><span class="frame-no">02A</span></div></div><div class="poster-meta"><div class="poster-title">奥本海默</div><div class="poster-sub">★ 8.8 · 传记</div></div></div>
+          <div class="poster-card"><div class="poster-art p3"><div class="poster-top"><span class="frame-no">03A</span></div></div><div class="poster-meta"><div class="poster-title">花样年华</div><div class="poster-sub">★ 9.2 · 剧情</div></div></div>
+          <div class="poster-card"><div class="poster-art p4"><div class="poster-top"><span class="frame-no">04A</span></div></div><div class="poster-meta"><div class="poster-title">沙丘：第二部</div><div class="poster-sub">★ 8.5 · 史诗</div></div></div>
+          <div class="poster-card"><div class="poster-art p5"><div class="poster-top"><span class="frame-no">05A</span></div></div><div class="poster-meta"><div class="poster-title">星际穿越</div><div class="poster-sub">★ 9.4 · 科幻</div></div></div>
+          <div class="poster-card"><div class="poster-art p6"><div class="poster-top"><span class="frame-no">06A</span></div></div><div class="poster-meta"><div class="poster-title">繁花</div><div class="poster-sub">★ 8.7 · 剧集</div></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 02 片库 -->
+  <section class="tv-wrapper" id="s2">
+    <div class="frame-caption">
+      <strong>02 · 片库 Library（顶栏中空位快捷换源 + 3 级筛选 + 35mm 接触印相海报墙）</strong>
+      <span>FRAME 02 · CONTACT SHEET GRID</span>
+    </div>
+    <div class="tv-screen">
+      <div class="sprocket-strip"></div>
+      <div class="tv-topbar">
+        <div class="brand-cluster">
+          <div class="brand-pill"><span class="prism-mark"></span>PrismCine</div>
+          <div class="source-pill">⇄ 虎牙采集 (32源)</div>
+        </div>
+        <div class="nav-tabs">
+          <span class="nav-tab">首页</span><span class="nav-tab active">片库</span><span class="nav-tab">直播</span><span class="nav-tab">搜索</span><span class="nav-tab">历史</span><span class="nav-tab">设置</span>
+        </div>
+        <div class="status-hud"><span class="dot-green"></span>28ms · 80 部</div>
+      </div>
+      <div class="tv-body">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div style="display:flex;gap:7px;">
+            <span class="chip active">全部</span><span class="chip">电影</span><span class="chip">剧集</span><span class="chip">动漫</span><span class="chip">综艺</span><span class="chip">短剧</span><span class="chip">纪录片</span>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <span class="chip">标准海报</span>
+            <span class="mono-tag">80 / ∞ 渐进加载</span>
+          </div>
+        </div>
+        <div style="display:flex;gap:7px;align-items:center;">
+          <span class="chip active">全部年份</span><span class="chip">2026</span><span class="chip">2025</span><span class="chip">2024</span><span class="chip">2023</span><span class="chip">更早</span>
+          <span style="color:var(--border-strong)">|</span>
+          <span class="chip">动作片</span><span class="chip">科幻片</span><span class="chip">悬疑片</span><span class="chip">喜剧片</span>
+        </div>
+        <div class="poster-grid-5" style="flex:1;">
+          <div class="poster-card"><div class="poster-art p2"><div class="poster-top"><span class="frame-no">01A</span><span class="res-tag">4K</span></div></div><div class="poster-meta"><div class="poster-title">多伦多法律与秩序</div><div class="poster-sub">2026 · 欧美剧</div></div></div>
+          <div class="poster-card vf-focus"><div class="poster-art p1"><div class="poster-top"><span class="frame-no">02A</span><span class="res-tag">HDR</span></div></div><div class="poster-meta"><div class="poster-title">沙丘：第二部</div><div class="poster-sub">2024 · 科幻片</div></div></div>
+          <div class="poster-card"><div class="poster-art p3"><div class="poster-top"><span class="frame-no">03A</span></div></div><div class="poster-meta"><div class="poster-title">九龙城寨之围城</div><div class="poster-sub">2024 · 动作片</div></div></div>
+          <div class="poster-card"><div class="poster-art p4"><div class="poster-top"><span class="frame-no">04A</span></div></div><div class="poster-meta"><div class="poster-title">周处除三害</div><div class="poster-sub">2024 · 犯罪片</div></div></div>
+          <div class="poster-card"><div class="poster-art p5"><div class="poster-top"><span class="frame-no">05A</span></div></div><div class="poster-meta"><div class="poster-title">葬送的芙莉莲</div><div class="poster-sub">2025 · 动漫</div></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 03 详情选集 -->
+  <section class="tv-wrapper" id="s3">
+    <div class="frame-caption">
+      <strong>03 · 详情与选集 Detail（胶片档案布局 + 测速线路 + 接触印相分集矩阵）</strong>
+      <span>FRAME 03 · FILM SHEET &amp; EPISODES</span>
+    </div>
+    <div class="tv-screen">
+      <div class="sprocket-strip"></div>
+      <div class="tv-topbar">
+        <div class="brand-cluster"><span class="chip">← 返回片库</span></div>
+        <div class="mono-tag">ARCHIVE NO. 2024-087 · 虎牙采集 · 24ms</div>
+        <div class="status-hud"><span class="dot-green"></span>3 条可用线路</div>
+      </div>
+      <div class="tv-body" style="justify-content:space-between;">
+        <div class="detail-top">
+          <div class="poster-card" style="border-color:rgba(245,158,11,0.45);">
+            <div class="poster-art p6" style="aspect-ratio:2/2.75;">
+              <div class="poster-top"><span class="frame-no">01A</span><span class="res-tag">4K</span></div>
+              <div style="font-family:var(--font-serif);font-size:22px;font-weight:700;">繁花</div>
+            </div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;align-items:baseline;gap:12px;">
+              <span style="font-family:var(--font-serif);font-size:28px;font-weight:700;">繁花</span>
+              <span class="mono-tag">2024 · 国产剧 · 豆瓣 ★ 8.7 · 30 集全</span>
+            </div>
+            <p style="font-size:12.5px;color:var(--ink-2);line-height:1.6;">九十年代初的上海，煌煌大时代，人人争上游。青年阿宝在爷叔的指点下华丽转身成为黄河路上叱咤风云的宝总，与玲子、汪小姐、李李展开一段风起云涌的沪上往事。</p>
+            <div style="display:flex;gap:10px;margin-top:2px;">
+              <span class="btn-amber vf-focus">▶ 立即播放 第 01 集</span>
+              <span class="btn-ghost">★ 已收藏</span>
+              <span class="btn-ghost">⇄ 跨站搜同片</span>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;margin-top:4px;">
+              <span class="mono-tag" style="color:var(--ink-2);">PLAY LINES</span>
+              <span class="chip active"><span class="dot-green"></span>极速线路 1 · 24ms</span>
+              <span class="chip"><span class="dot-green"></span>高清线路 2 · 41ms</span>
+              <span class="chip"><span class="dot-green"></span>备用线路 3 · 68ms</span>
+            </div>
+          </div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-size:13px;font-weight:600;">选集矩阵（共 30 集）</span>
+            <span class="mono-tag">01-20 · 21-30</span>
+          </div>
+          <div class="ep-grid">
+            <div class="ep-cell active">01</div><div class="ep-cell vf-focus">02</div><div class="ep-cell">03</div><div class="ep-cell">04</div><div class="ep-cell">05</div>
+            <div class="ep-cell">06</div><div class="ep-cell">07</div><div class="ep-cell">08</div><div class="ep-cell">09</div><div class="ep-cell">10</div>
+            <div class="ep-cell">11</div><div class="ep-cell">12</div><div class="ep-cell">13</div><div class="ep-cell">14</div><div class="ep-cell">15</div>
+            <div class="ep-cell">16</div><div class="ep-cell">17</div><div class="ep-cell">18</div><div class="ep-cell">19</div><div class="ep-cell">20</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 04 播放器 -->
+  <section class="tv-wrapper" id="s4">
+    <div class="frame-caption">
+      <strong>04 · 播放器 Player OSD（电影时码 + 琥珀凹槽进度条 + 零遮挡右侧工具抽屉）</strong>
+      <span>FRAME 04 · EXOPLAYER / IJK DUAL-CORE</span>
+    </div>
+    <div class="tv-screen">
+      <div class="player-canvas">
+        <div class="player-top-osd">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span style="font-weight:600;font-size:13.5px;">← 银翼杀手 2049 · 第 01 集</span>
+            <span class="chip active" style="padding:2px 8px;font-size:10px;">4K · 硬解 · 去广告开</span>
+          </div>
+          <div class="mono-tag" style="color:var(--ink-1);">18.4 MB/s · 23:48</div>
+        </div>
+
+        <div class="player-drawer">
+          <div style="display:flex;gap:6px;">
+            <span class="chip active" style="flex:1;justify-content:center;">选集</span>
+            <span class="chip" style="flex:1;justify-content:center;">切换线路</span>
+            <span class="chip" style="flex:1;justify-content:center;">音轨/音量</span>
+          </div>
+          <div class="drawer-ep-grid">
+            <div class="ep-cell active">01</div><div class="ep-cell vf-focus">02</div><div class="ep-cell">03</div><div class="ep-cell">04</div>
+            <div class="ep-cell">05</div><div class="ep-cell">06</div><div class="ep-cell">07</div><div class="ep-cell">08</div>
+            <div class="ep-cell">09</div><div class="ep-cell">10</div><div class="ep-cell">11</div><div class="ep-cell">12</div>
+          </div>
+          <div style="margin-top:auto;border-top:1px solid var(--border-hair);padding-top:8px;display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--ink-2);">
+            <span>音轨：国语杜比</span>
+            <span class="mono-tag">VOL 82%</span>
+          </div>
+        </div>
+
+        <div class="player-bottom-osd">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span class="mono-tag" style="font-size:12px;color:var(--gold);">00:42:18:12</span>
+            <span class="mono-tag" style="color:var(--ink-2);">02:43:00:00</span>
+          </div>
+          <div class="scrubber-track"><div class="scrubber-fill"><div class="scrubber-head"></div></div></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <span class="chip active">⏸ 暂停</span>
+            <span class="chip">⏭ 下一集</span>
+            <span class="chip">1.0x 倍速</span>
+            <span class="chip">画面 16:9</span>
+            <span class="chip">跳过片头 90s</span>
+            <span class="chip">⇄ 切换线路</span>
+            <span class="chip">🔊 音轨与音量</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 05 电视直播 -->
+  <section class="tv-wrapper" id="s5">
+    <div class="frame-caption">
+      <strong>05 · 电视直播 Live TV（5 大预设源切换 + 暗房绯红 LIVE 指示 + 三栏实时预览）</strong>
+      <span>FRAME 05 · IPTV LIVE MONITOR</span>
+    </div>
+    <div class="tv-screen">
+      <div class="sprocket-strip"></div>
+      <div class="tv-topbar">
+        <div class="brand-cluster"><div class="brand-pill"><span class="prism-mark"></span>PrismCine</div></div>
+        <div class="nav-tabs">
+          <span class="nav-tab">首页</span><span class="nav-tab">片库</span><span class="nav-tab active">直播</span><span class="nav-tab">搜索</span><span class="nav-tab">历史</span><span class="nav-tab">设置</span>
+        </div>
+        <div class="status-hud"><span class="dot-ruby"></span>LIVE · 142 频道</div>
+      </div>
+      <div class="tv-body">
+        <div style="display:flex;gap:7px;">
+          <span class="chip active">央视卫视 IPv4 极速源</span><span class="chip">Guovin 测速 IPv4</span><span class="chip">虎牙 24H 电影轮播</span><span class="chip">斗鱼电影轮播</span><span class="chip">游魂综合源</span>
+        </div>
+        <div class="live-3col">
+          <div class="panel">
+            <div class="mono-tag">GROUPS</div>
+            <div class="ch-row active">央视频道 <span>18</span></div>
+            <div class="ch-row">卫视频道 <span>32</span></div>
+            <div class="ch-row">电影轮播 <span>48</span></div>
+            <div class="ch-row">体育赛事 <span>14</span></div>
+            <div class="ch-row">纪录片 <span>12</span></div>
+          </div>
+          <div class="panel">
+            <div class="mono-tag">CHANNELS</div>
+            <div class="ch-row active vf-focus"><span><b style="font-family:var(--font-mono);margin-right:6px;">01</b>CCTV-1 综合</span><span class="dot-ruby"></span></div>
+            <div class="ch-row"><span><b style="font-family:var(--font-mono);margin-right:6px;">02</b>CCTV-5 体育</span><span>1080P</span></div>
+            <div class="ch-row"><span><b style="font-family:var(--font-mono);margin-right:6px;">03</b>CCTV-6 电影</span><span>1080P</span></div>
+            <div class="ch-row"><span><b style="font-family:var(--font-mono);margin-right:6px;">04</b>CCTV-8 电视剧</span><span>1080P</span></div>
+            <div class="ch-row"><span><b style="font-family:var(--font-mono);margin-right:6px;">05</b>CCTV-13 新闻</span><span>1080P</span></div>
+          </div>
+          <div class="panel">
+            <div class="live-preview">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <span class="chip" style="border-color:var(--ruby);color:#FF8B80;"><span class="dot-ruby"></span>ON AIR · CCTV-1 综合</span>
+                <span class="mono-tag">1080P · 50FPS · 24ms</span>
+              </div>
+              <div style="display:flex;justify-content:space-between;align-items:flex-end;">
+                <div>
+                  <div style="font-size:18px;font-weight:700;">CCTV-1 综合频道</div>
+                  <div style="font-size:11.5px;color:var(--ink-2);margin-top:3px;">清屏播放时按遥控器上下键秒换台</div>
+                </div>
+                <span class="btn-amber">▶ 全屏观看</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 06 全站搜索 -->
+  <section class="tv-wrapper" id="s6">
+    <div class="frame-caption">
+      <strong>06 · 全站搜索 Search（32 源并发检索 + 手机扫码无线打字遥控 + 热搜标签）</strong>
+      <span>FRAME 06 · MULTI-SITE SEARCH</span>
+    </div>
+    <div class="tv-screen">
+      <div class="sprocket-strip"></div>
+      <div class="tv-topbar">
+        <div class="brand-cluster"><div class="brand-pill"><span class="prism-mark"></span>PrismCine</div></div>
+        <div class="nav-tabs">
+          <span class="nav-tab">首页</span><span class="nav-tab">片库</span><span class="nav-tab">直播</span><span class="nav-tab active">搜索</span><span class="nav-tab">历史</span><span class="nav-tab">设置</span>
+        </div>
+        <div class="status-hud"><span class="dot-green"></span>并发 32 源</div>
+      </div>
+      <div class="tv-body">
+        <div class="search-layout">
+          <div class="panel" style="justify-content:space-between;">
+            <div style="display:flex;flex-direction:column;gap:8px;">
+              <div class="mono-tag">LAN REMOTE · 手机扫码打字</div>
+              <div class="qr-box">
+                <span></span><span></span><span></span><span class="w"></span><span></span>
+                <span></span><span class="w"></span><span></span><span></span><span class="w"></span>
+                <span></span><span></span><span class="w"></span><span></span><span></span>
+                <span class="w"></span><span></span><span></span><span class="w"></span><span></span>
+                <span></span><span class="w"></span><span></span><span></span><span></span>
+              </div>
+              <div style="text-align:center;font-family:var(--font-mono);font-size:10px;color:var(--gold);">http://192.168.1.8:9988</div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:6px;">
+              <div class="mono-tag">大家都在搜</div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <span class="chip active">沙丘2</span><span class="chip">繁花</span><span class="chip">奥本海默</span><span class="chip">庆余年2</span><span class="chip">柯南</span>
+              </div>
+            </div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:12px;">
+            <div style="display:flex;gap:10px;">
+              <div class="panel vf-focus" style="flex:1;flex-direction:row;align-items:center;justify-content:space-between;padding:10px 14px;">
+                <span style="font-size:14px;color:var(--ink-1);">沙丘</span>
+                <span class="mono-tag">找到 18 条结果 · 耗时 412ms</span>
+              </div>
+              <span class="btn-amber">全站搜索</span>
+            </div>
+            <div class="poster-grid-5" style="grid-template-columns:repeat(4,1fr);flex:1;">
+              <div class="poster-card"><div class="poster-art p1"><div class="poster-top"><span class="frame-no">虎牙源</span><span class="res-tag">4K</span></div></div><div class="poster-meta"><div class="poster-title">沙丘：第二部</div><div class="poster-sub">2024 · 科幻</div></div></div>
+              <div class="poster-card"><div class="poster-art p2"><div class="poster-top"><span class="frame-no">暴风源</span></div></div><div class="poster-meta"><div class="poster-title">沙丘 (2021)</div><div class="poster-sub">2021 · 科幻</div></div></div>
+              <div class="poster-card"><div class="poster-art p4"><div class="poster-top"><span class="frame-no">非凡源</span></div></div><div class="poster-meta"><div class="poster-title">沙丘：预言</div><div class="poster-sub">2024 · 美剧</div></div></div>
+              <div class="poster-card"><div class="poster-art p6"><div class="poster-top"><span class="frame-no">量子源</span></div></div><div class="poster-meta"><div class="poster-title">沙丘魔堡</div><div class="poster-sub">1984 · 经典</div></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 07 历史收藏 -->
+  <section class="tv-wrapper" id="s7">
+    <div class="frame-caption">
+      <strong>07 · 历史与收藏 History &amp; Favorites（底片条继续观看进度 + 珍藏片单）</strong>
+      <span>FRAME 07 · WATCH HISTORY</span>
+    </div>
+    <div class="tv-screen">
+      <div class="sprocket-strip"></div>
+      <div class="tv-topbar">
+        <div class="brand-cluster"><div class="brand-pill"><span class="prism-mark"></span>PrismCine</div></div>
+        <div class="nav-tabs">
+          <span class="nav-tab">首页</span><span class="nav-tab">片库</span><span class="nav-tab">直播</span><span class="nav-tab">搜索</span><span class="nav-tab active">历史</span><span class="nav-tab">设置</span>
+        </div>
+        <div class="status-hud"><span class="dot-green"></span>本地云同步</div>
+      </div>
+      <div class="tv-body">
+        <div class="mono-tag">CONTINUE WATCHING · 继续观看</div>
+        <div class="continue-grid">
+          <div class="continue-card vf-focus">
+            <div class="continue-thumb">
+              <span class="frame-no" style="width:fit-content;">第 12 集 · 剩余 18 分钟</span>
+              <div style="font-size:15px;font-weight:700;">繁花</div>
+            </div>
+            <div style="padding:8px 10px;">
+              <div class="prog-bar"><i style="width:68%;"></i></div>
+              <div style="display:flex;justify-content:space-between;font-family:var(--font-mono);font-size:10px;color:var(--ink-2);margin-top:5px;"><span>00:29:14</span><span>虎牙采集</span></div>
+            </div>
+          </div>
+          <div class="continue-card">
+            <div class="continue-thumb" style="background:linear-gradient(135deg,#182C38,#111417);">
+              <span class="frame-no" style="width:fit-content;">已看 42%</span>
+              <div style="font-size:15px;font-weight:700;">银翼杀手 2049</div>
+            </div>
+            <div style="padding:8px 10px;">
+              <div class="prog-bar"><i style="width:42%;"></i></div>
+              <div style="display:flex;justify-content:space-between;font-family:var(--font-mono);font-size:10px;color:var(--ink-2);margin-top:5px;"><span>01:08:22</span><span>暴风资源</span></div>
+            </div>
+          </div>
+          <div class="continue-card">
+            <div class="continue-thumb" style="background:linear-gradient(135deg,#2F1A22,#141011);">
+              <span class="frame-no" style="width:fit-content;">第 06 集 · 剩余 9 分钟</span>
+              <div style="font-size:15px;font-weight:700;">葬送的芙莉莲</div>
+            </div>
+            <div style="padding:8px 10px;">
+              <div class="prog-bar"><i style="width:74%;"></i></div>
+              <div style="display:flex;justify-content:space-between;font-family:var(--font-mono);font-size:10px;color:var(--ink-2);margin-top:5px;"><span>00:17:45</span><span>非凡资源</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="mono-tag" style="margin-top:4px;">MY COLLECTION · 我的收藏（6 部）</div>
+        <div class="poster-row-6" style="flex:1;">
+          <div class="poster-card"><div class="poster-art p3"><span class="frame-no">★ 9.2</span></div><div class="poster-meta"><div class="poster-title">花样年华</div></div></div>
+          <div class="poster-card"><div class="poster-art p5"><span class="frame-no">★ 9.4</span></div><div class="poster-meta"><div class="poster-title">星际穿越</div></div></div>
+          <div class="poster-card"><div class="poster-art p2"><span class="frame-no">★ 8.8</span></div><div class="poster-meta"><div class="poster-title">奥本海默</div></div></div>
+          <div class="poster-card"><div class="poster-art p4"><span class="frame-no">★ 8.5</span></div><div class="poster-meta"><div class="poster-title">沙丘：第二部</div></div></div>
+          <div class="poster-card"><div class="poster-art p1"><span class="frame-no">★ 8.9</span></div><div class="poster-meta"><div class="poster-title">寄生虫</div></div></div>
+          <div class="poster-card"><div class="poster-art p6"><span class="frame-no">★ 9.0</span></div><div class="poster-meta"><div class="poster-title">重庆森林</div></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 08 系统设置 -->
+  <section class="tv-wrapper" id="s8">
+    <div class="frame-caption">
+      <strong>08 · 系统设置 Settings（相机菜单式精密结构 + 播放内核 / 片源池 / OTA 一键升级）</strong>
+      <span>FRAME 08 · SYSTEM PREFERENCES</span>
+    </div>
+    <div class="tv-screen">
+      <div class="sprocket-strip"></div>
+      <div class="tv-topbar">
+        <div class="brand-cluster"><div class="brand-pill"><span class="prism-mark"></span>PrismCine</div></div>
+        <div class="nav-tabs">
+          <span class="nav-tab">首页</span><span class="nav-tab">片库</span><span class="nav-tab">直播</span><span class="nav-tab">搜索</span><span class="nav-tab">历史</span><span class="nav-tab active">设置</span>
+        </div>
+        <div class="status-hud"><span class="dot-green"></span>v1.0.11</div>
+      </div>
+      <div class="tv-body">
+        <div class="settings-grid">
+          <div class="panel">
+            <div class="mono-tag">PLAYBACK · 播放与画质控制</div>
+            <div class="setting-row vf-focus"><span>播放内核引擎</span><span class="toggle-pill">ExoPlayer 优先</span></div>
+            <div class="setting-row"><span>视频硬件解码</span><span class="toggle-pill">开启 · 4K 硬解</span></div>
+            <div class="setting-row"><span>智能切片去广告</span><span class="toggle-pill">开启</span></div>
+            <div class="setting-row"><span>自动跳过片头</span><span class="toggle-pill">90 秒</span></div>
+            <div class="setting-row"><span>主题视觉风格</span><span class="toggle-pill">柯达 35mm 暗房</span></div>
+          </div>
+          <div class="panel">
+            <div class="mono-tag">SOURCES &amp; OTA · 片源与云端更新</div>
+            <div class="setting-row"><span>当前片源站（32 源可用）</span><span class="toggle-pill">虎牙采集</span></div>
+            <div class="setting-row"><span>云端片源池同步</span><span class="toggle-pill">自动同步 · 已最新</span></div>
+            <div class="setting-row"><span>手机扫码推送订阅 / IPTV</span><span class="toggle-pill">打开二维码</span></div>
+            <div class="setting-row"><span>清理海报与接口缓存</span><span class="toggle-pill off">42.6 MB</span></div>
+            <div class="setting-row" style="border-color:rgba(245,158,11,0.5);">
+              <span>云端自动更新（4 节点极速）</span>
+              <span class="btn-amber" style="padding:4px 12px;font-size:11px;">检查更新</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</div>
+
+<script>
+  const btns = [...document.querySelectorAll('.screen-btn')];
+  const wrappers = [...document.querySelectorAll('.tv-wrapper')];
+  const stage = document.getElementById('stage');
+  const toggleGrid = document.getElementById('toggleGrid');
+  let current = 0;
+
+  function show(idx) {
+    current = (idx + btns.length) % btns.length;
+    stage.classList.remove('grid-all');
+    toggleGrid.textContent = '平铺全部 8 屏';
+    btns.forEach((b, i) => b.classList.toggle('active', i === current));
+    wrappers.forEach((w, i) => w.classList.toggle('visible', i === current));
+  }
+  btns.forEach((b, i) => b.addEventListener('click', () => show(i)));
+  toggleGrid.addEventListener('click', () => {
+    const isGrid = stage.classList.toggle('grid-all');
+    toggleGrid.textContent = isGrid ? '返回单屏大图' : '平铺全部 8 屏';
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowRight') show(current + 1);
+    if (e.key === 'ArrowLeft') show(current - 1);
+  });
+</script>
+</body>
+</html>

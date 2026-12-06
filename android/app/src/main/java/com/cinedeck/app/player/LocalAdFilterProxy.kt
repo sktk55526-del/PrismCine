@@ -11,6 +11,7 @@ import java.net.Socket
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -27,6 +28,7 @@ object LocalAdFilterProxy {
     @Volatile
     private var started = false
     private val pool = Executors.newCachedThreadPool()
+    private val prefetchedCache = ConcurrentHashMap<String, Pair<Long, String>>()
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
@@ -63,6 +65,57 @@ object LocalAdFilterProxy {
         return "http://127.0.0.1:$PORT/playlist.m3u8?u=$encoded"
     }
 
+    /**
+     * 下一集片尾预加载：提前拉取并清洗下一集的 .m3u8 存入 60s 内存缓存，同时预热首个视频分片连接，
+     * 切集时本地代理 0ms 命中，实现几乎 0 秒无缝连播。
+     */
+    fun prefetchNextEpisode(rawStreamWithHeaders: String) {
+        val parts = rawStreamWithHeaders.split("|")
+        val targetUrl = parts.firstOrNull()?.trim().orEmpty()
+        if (!targetUrl.startsWith("http://") && !targetUrl.startsWith("https://")) return
+        var referer: String? = null
+        parts.drop(1).forEach { seg ->
+            val idx = seg.indexOf('=')
+            if (idx > 0 && seg.substring(0, idx).trim().equals("Referer", ignoreCase = true)) {
+                referer = seg.substring(idx + 1).trim()
+            }
+        }
+        pool.execute {
+            runCatching {
+                val reqBuilder = Request.Builder()
+                    .url(targetUrl)
+                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
+                if (!referer.isNullOrBlank()) reqBuilder.header("Referer", referer!!)
+                if (targetUrl.lowercase().contains(".m3u8")) {
+                    httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                        val body = resp.body?.string().orEmpty()
+                        if (resp.isSuccessful && body.isNotBlank()) {
+                            val finalUrl = resp.request.url.toString()
+                            val cleaned = cleanPlaylist(body, finalUrl)
+                            if (prefetchedCache.size > 6) prefetchedCache.clear()
+                            prefetchedCache[targetUrl] = System.currentTimeMillis() to cleaned
+                            // 顺手预热首个媒体分片 / 子清单的 DNS+TLS 连接
+                            val firstSeg = cleaned.lineSequence()
+                                .map { it.trim() }
+                                .firstOrNull { it.startsWith("http://") || it.startsWith("https://") }
+                            if (firstSeg != null) {
+                                val segReq = Request.Builder()
+                                    .url(firstSeg)
+                                    .header("Range", "bytes=0-1023")
+                                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
+                                    .build()
+                                runCatching { httpClient.newCall(segReq).execute().close() }
+                            }
+                        }
+                    }
+                } else {
+                    reqBuilder.header("Range", "bytes=0-1023")
+                    httpClient.newCall(reqBuilder.build()).execute().close()
+                }
+            }
+        }
+    }
+
     private fun handleClient(socket: Socket) {
         socket.use { s ->
             runCatching {
@@ -78,6 +131,12 @@ object LocalAdFilterProxy {
                     return
                 }
                 val targetUrl = URLDecoder.decode(rawTarget, "UTF-8")
+                // 若下一集片尾已预加载命中缓存（60s 内有效），0ms 直接返回已去广告清单
+                val cached = prefetchedCache[targetUrl]
+                if (cached != null && System.currentTimeMillis() - cached.first < 60_000L) {
+                    writeResponse(s, 200, "application/vnd.apple.mpegurl; charset=utf-8", cached.second)
+                    return
+                }
                 val req = Request.Builder()
                     .url(targetUrl)
                     .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")

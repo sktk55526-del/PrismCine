@@ -421,6 +421,27 @@ def probe_and_build_rule(item: tuple[str, str]) -> dict | None:
     if not play_stream:
         return None
 
+    # 真实探测提取出来的 .m3u8 / .mp4 播放流本身是否返回 HTTP 200（淘汰 404/403 假流）
+    stream_ok = False
+    need_referer = False
+    safe_stream = urllib.parse.quote(play_stream, safe=":/?&=%#-_.")
+    for ref in ("", origin):
+        try:
+            hdr = {"User-Agent": UA}
+            if ref:
+                hdr["Referer"] = ref
+            req = urllib.request.Request(safe_stream, headers=hdr)
+            with urllib.request.urlopen(req, timeout=5, context=SSL_CTX) as sr:
+                chunk = sr.read(256)
+                if sr.status == 200 and len(chunk) > 20:
+                    stream_ok = True
+                    need_referer = bool(ref)
+                    break
+        except Exception:
+            continue
+    if not stream_ok:
+        return None
+
     # 探测搜索与分类路由模板
     search_path = "/vodsearch/-------------.html?wd={wd}"
     sm = re.search(r'action=["\']([^"\']*search[^"\']*)["\']', html, re.IGNORECASE)

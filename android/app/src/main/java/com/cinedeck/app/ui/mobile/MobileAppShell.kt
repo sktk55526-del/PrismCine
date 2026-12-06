@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -380,7 +381,8 @@ fun MobileAppShell(
                                     }
                                 }
                             },
-                            onOpenDetail = { detailMovie = it }
+                            onOpenDetail = { detailMovie = it },
+                            onBackToHome = { activeTab = MobileTab.Home }
                         )
                     }
 
@@ -710,8 +712,24 @@ private fun MobileLibraryContent(
     onSelectSubCategory: (String?) -> Unit,
     onSelectYear: (String) -> Unit,
     onLoadMore: () -> Unit,
-    onOpenDetail: (UiMovie) -> Unit
+    onOpenDetail: (UiMovie) -> Unit,
+    onBackToHome: () -> Unit = {}
 ) {
+    val gridState = rememberLazyGridState()
+    val libraryScope = rememberCoroutineScope()
+    BackHandler(enabled = true) {
+        when {
+            gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 24 -> {
+                libraryScope.launch { gridState.animateScrollToItem(0) }
+            }
+            selectedYear != "全部年份" || selectedSubCategory != null || selectedGroup != "全部" -> {
+                if (selectedYear != "全部年份") onSelectYear("全部年份")
+                if (selectedSubCategory != null) onSelectSubCategory(null)
+                if (selectedGroup != "全部") onSelectGroup("全部")
+            }
+            else -> onBackToHome()
+        }
+    }
     val majorGroups = remember(categories) {
         val available = categories.filter { it.id != null }.map { mobileGroupForCategory(it.name) }.toSet()
         listOf("全部") + listOf("电影", "剧集", "综艺", "动漫", "纪录片", "短剧").filter { it in available }
@@ -834,6 +852,7 @@ private fun MobileLibraryContent(
             }
         } else {
             LazyVerticalGrid(
+                state = gridState,
                 columns = GridCells.Fixed(3),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),

@@ -715,31 +715,38 @@ fun TvAppShell(
                     },
                     onReachBottom = {
                         if (!isLoadingMore && hasMoreLibrary) {
-                            scope.launch {
+                            val reqGroup = selectedGroup
+                            val reqSubId = selectedSubCategory?.id
+                            val reqSite = activeSiteKey
+                            libraryLoadJob = scope.launch {
                                 isLoadingMore = true
                                 val next = libraryPage + 1
                                 val more = when {
-                                    selectedSubCategory != null -> repo.loadCategoryPage(selectedSubCategory?.id, next)
-                                    selectedGroup == "全部" -> repo.loadCategoryPage(null, next).filter { groupForCategoryName(it.category) != "体育" }
+                                    reqSubId != null -> repo.loadCategoryPage(reqSubId, next)
+                                    reqGroup == "全部" -> repo.loadCategoryPage(null, next).filter { groupForCategoryName(it.category) != "体育" }
                                     else -> repo.loadMultiCategoryPage(activeGroupSubIds, next)
                                 }
-                                if (more.isNotEmpty()) {
-                                    libraryPage = next
-                                    val existing = libraryMovies.map { "${it.siteKey}_${it.id}" }.toSet()
-                                    val fresh = more.filter { "${it.siteKey}_${it.id}" !in existing }
-                                    if (fresh.isNotEmpty()) {
-                                        libraryMovies = libraryMovies + fresh
+                                // 防止切换分类或切源后旧的分页请求回写污染当前列表
+                                if (reqGroup == selectedGroup && reqSubId == selectedSubCategory?.id && reqSite == activeSiteKey) {
+                                    if (more.isNotEmpty()) {
+                                        libraryPage = next
+                                        val existing = libraryMovies.map { "${it.siteKey}_${it.id}" }.toSet()
+                                        val fresh = more.filter { "${it.siteKey}_${it.id}" !in existing }
+                                        if (fresh.isNotEmpty()) {
+                                            libraryMovies = libraryMovies + fresh
+                                        } else {
+                                            hasMoreLibrary = false
+                                        }
                                     } else {
                                         hasMoreLibrary = false
                                     }
-                                } else {
-                                    hasMoreLibrary = false
                                 }
                                 isLoadingMore = false
                             }
                         }
                     },
-                    onOpenDetail = { movie -> navState.openDetail(movie) }
+                    onOpenDetail = { movie -> navState.openDetail(movie) },
+                    onBackToHome = { navState.navigateTo(TvTab.Home) }
                 )
 
                 TvTab.Search -> TvSearchContent(
@@ -1378,9 +1385,12 @@ private fun TvLibraryContent(
     onSelectGroup: (String, List<String>) -> Unit,
     onSelectSubCategory: (UiCategory?) -> Unit,
     onReachBottom: () -> Unit,
-    onOpenDetail: (UiMovie) -> Unit
+    onOpenDetail: (UiMovie) -> Unit,
+    onBackToHome: () -> Unit = {}
 ) {
     val gridState = rememberLazyGridState()
+    val libraryScope = rememberCoroutineScope()
+    val firstGroupFocusRequester = remember { FocusRequester() }
     val grouped = remember(categories) {
         val map = linkedMapOf<String, MutableList<UiCategory>>(
             "电影" to mutableListOf(),
@@ -1422,11 +1432,16 @@ private fun TvLibraryContent(
         }
     }
 
-    // 当海报网格向下滚动离开顶部第一排时，自动丝滑折叠「年份 + 子分类」两排筛选栏，腾出更多海报视野
+    // 仅当真正向下翻过第一排海报后才收起筛选栏，避免在第一排左右切换焦点时因微小滚动偏移引起上下抖动
     val showFilterRows by remember {
         derivedStateOf {
-            gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset <= 24
+            gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset <= 120
         }
+    }
+
+    // 切换大类、子分类、年份或片源站时自动回到网格顶部，避免停在半空或黑屏
+    LaunchedEffect(selectedGroup, selectedSubCategory?.id, activeSiteKey, selectedYear) {
+        gridState.scrollToItem(0)
     }
 
     // 滚动到接近底部时自动无缝加载下一页
@@ -1443,6 +1458,33 @@ private fun TvLibraryContent(
         }
     }
 
+    // 方案 1 片库逐层返回逻辑：
+    // 1) 往下滚过 -> 丝滑回顶 + 自动展开筛选栏 + 焦点落回「全部」分类
+    // 2) 已在顶部但选了分类/年份筛选 -> 重置回「全部 + 全部年份」
+    // 3) 已在顶部且是默认状态 -> 直接返回首页
+    BackHandler(enabled = true) {
+        when {
+            gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 24 -> {
+                libraryScope.launch {
+                    gridState.animateScrollToItem(0)
+                    delay(60)
+                    runCatching { firstGroupFocusRequester.requestFocus() }
+                }
+            }
+            selectedYear != "全部年份" || selectedSubCategory != null || selectedGroup != "全部" -> {
+                selectedYear = "全部年份"
+                if (selectedSubCategory != null || selectedGroup != "全部") {
+                    onSelectGroup("全部", emptyList())
+                }
+                libraryScope.launch {
+                    delay(50)
+                    runCatching { firstGroupFocusRequester.requestFocus() }
+                }
+            }
+            else -> onBackToHome()
+        }
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // 第一排：精简的 6 大分类胶囊
         Row(
@@ -1456,7 +1498,8 @@ private fun TvLibraryContent(
                     Box(
                         modifier = Modifier
                             .height(34.dp)
-                            .tvFocusClickable(shape = RoundedCornerShape(6.dp)) {
+                            .then(if (group == "全部") Modifier.focusRequester(firstGroupFocusRequester) else Modifier)
+                            .tvFocusClickable(shape = RoundedCornerShape(6.dp), focusScale = 1.0f) {
                                 val rawList = grouped[group].orEmpty()
                                 val realSubs = rawList.filterNot { isGenericParentLabel(group, it.name) }
                                 val subIds = if (group == "全部") emptyList()
@@ -1478,14 +1521,6 @@ private fun TvLibraryContent(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (isLoadingMore) {
-                    Text(
-                        text = "加载中...",
-                        color = Color(0xFFFFD166),
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace
-                    )
-                }
                 if (!showFilterRows) {
                     val activeFilterHint = buildList {
                         if (selectedYear != "全部年份") add(selectedYear)
@@ -1503,7 +1538,7 @@ private fun TvLibraryContent(
                 Box(
                     modifier = Modifier
                         .height(30.dp)
-                        .tvFocusClickable(shape = RoundedCornerShape(6.dp)) {
+                        .tvFocusClickable(shape = RoundedCornerShape(6.dp), focusScale = 1.0f) {
                             densityIdx = (densityIdx + 1) % densityLabels.size
                         }
                         .darkroomButton(false)
@@ -1513,8 +1548,8 @@ private fun TvLibraryContent(
                     Text(densityLabels[densityIdx], color = CineDeckColors.TextPrimary, fontSize = 11.sp)
                 }
                 Text(
-                    text = if (isLoadingMore) "自动加载中..." else "${filteredMovies.size} 部",
-                    color = CineDeckColors.TextSecondary,
+                    text = if (isLoadingMore) "加载中..." else "${filteredMovies.size} 部",
+                    color = if (isLoadingMore) CineDeckColors.AccentGold else CineDeckColors.TextSecondary,
                     fontSize = 12.sp,
                     fontFamily = FontFamily.Monospace
                 )
@@ -1537,7 +1572,7 @@ private fun TvLibraryContent(
                         Box(
                             modifier = Modifier
                                 .height(26.dp)
-                                .tvFocusClickable(shape = RoundedCornerShape(6.dp)) { selectedYear = yr }
+                                .tvFocusClickable(shape = RoundedCornerShape(6.dp), focusScale = 1.0f) { selectedYear = yr }
                                 .darkroomButton(selected = active)
                                 .padding(horizontal = 12.dp),
                             contentAlignment = Alignment.Center
@@ -1562,7 +1597,7 @@ private fun TvLibraryContent(
                             Box(
                                 modifier = Modifier
                                     .height(28.dp)
-                                    .tvFocusClickable(shape = RoundedCornerShape(6.dp)) { onSelectSubCategory(null) }
+                                    .tvFocusClickable(shape = RoundedCornerShape(6.dp), focusScale = 1.0f) { onSelectSubCategory(null) }
                                     .darkroomButton(selected = allSubActive)
                                     .padding(horizontal = 12.dp),
                                 contentAlignment = Alignment.Center
@@ -1579,7 +1614,7 @@ private fun TvLibraryContent(
                             Box(
                                 modifier = Modifier
                                     .height(28.dp)
-                                    .tvFocusClickable(shape = RoundedCornerShape(6.dp)) { onSelectSubCategory(sub) }
+                                    .tvFocusClickable(shape = RoundedCornerShape(6.dp), focusScale = 1.0f) { onSelectSubCategory(sub) }
                                     .darkroomButton(selected = active)
                                     .padding(horizontal = 12.dp),
                                 contentAlignment = Alignment.Center
@@ -1596,19 +1631,60 @@ private fun TvLibraryContent(
             }
         }
 
-        LazyVerticalGrid(
+        if (filteredMovies.isEmpty() && !isLoadingMore) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "当前筛选条件下暂无影片",
+                        color = CineDeckColors.TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = "按返回键或点击下方按钮，一键恢复「全部」片库",
+                        color = CineDeckColors.TextSecondary,
+                        fontSize = 12.sp
+                    )
+                    Box(
+                        modifier = Modifier
+                            .height(34.dp)
+                            .tvFocusClickable(shape = RoundedCornerShape(6.dp), focusScale = 1.0f) {
+                                selectedYear = "全部年份"
+                                onSelectGroup("全部", emptyList())
+                            }
+                            .darkroomButton(selected = true)
+                            .padding(horizontal = 18.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("恢复全部片库", color = CineDeckColors.DeepNight, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        } else {
+            LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Adaptive(cardMinWidths[densityIdx]),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
-            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
         ) {
-            itemsIndexed(filteredMovies) { idx, item ->
+            itemsIndexed(
+                items = filteredMovies,
+                key = { idx, item -> "${item.siteKey}_${item.id}_$idx" }
+            ) { idx, item ->
                 val cardShape = RoundedCornerShape(8.dp)
                 Column(
                     modifier = Modifier
                         .height(cardHeights[densityIdx] + 22.dp)
-                        .tvFocusClickable(shape = cardShape, focusScale = 1.04f, borderWidth = 2.dp) { onOpenDetail(item) }
+                        .tvFocusClickable(shape = cardShape, focusScale = 1.0f, borderWidth = 2.2.dp) { onOpenDetail(item) }
                         .clip(cardShape)
                         .background(CineDeckColors.FilmSurface)
                         .border(1.dp, CineDeckColors.HairlineBorder, cardShape)
@@ -1658,6 +1734,7 @@ private fun TvLibraryContent(
                     }
                 }
             }
+        }
         }
     }
 }

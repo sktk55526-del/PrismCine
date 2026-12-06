@@ -418,12 +418,38 @@ fun ExoPlayerScreen(
         }
     }
 
-    // 250ms 实时同步进度、缓冲进度、真实应用网速、断点续播与片尾自动连播
+    var triedFailoverLines by remember(movie.id, currentEpIdx) { mutableStateOf(emptySet<Int>()) }
+    var prefetchedNextForEp by remember(movie.id, currentEpIdx, activeLineIdx) { mutableStateOf(false) }
+
+    fun tryAutoFailover(reason: String): Boolean {
+        if (isLive || allLines.size <= 1 || triedFailoverLines.size >= 4) return false
+        val candidates = allLines.withIndex()
+            .filter { (idx, line) ->
+                idx != activeLineIdx &&
+                    idx !in triedFailoverLines &&
+                    line.healthy &&
+                    (line.episodes.any { it.index == currentEpIdx && it.streamUrl.isNotBlank() } ||
+                        line.episodes.getOrNull((currentEpIdx - 1).coerceAtLeast(0))?.streamUrl?.isNotBlank() == true ||
+                        (currentEpIdx <= 1 && line.episodes.firstOrNull()?.streamUrl?.isNotBlank() == true))
+            }
+            .sortedBy { it.value.pingMs ?: 9_999 }
+        val best = candidates.firstOrNull() ?: return false
+        if (positionSec > 2.0) {
+            pendingResumeSec = positionSec
+        }
+        triedFailoverLines = triedFailoverLines + activeLineIdx
+        activeLineIdx = best.index
+        toastMessage = "$reason，已自动无感切至「${best.value.name}」"
+        return true
+    }
+
+    // 250ms 实时同步进度、缓冲进度、真实应用网速、卡顿自动切最快线、下一集预加载与断点续播
     LaunchedEffect(exoPlayer) {
         val uid = Process.myUid()
         var lastRx = TrafficStats.getUidRxBytes(uid).coerceAtLeast(0L)
         var lastTs = System.currentTimeMillis()
         var tick = 0
+        var stallTicks = 0
         while (true) {
             val posMs = exoPlayer.currentPosition.coerceAtLeast(0L)
             val durMs = exoPlayer.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: 0L
@@ -432,6 +458,17 @@ fun ExoPlayerScreen(
             val dur = durMs / 1000.0
             bufferedSec = ((bufMs - posMs) / 1000.0).coerceAtLeast(0.0)
             isBuffering = exoPlayer.playbackState == Player.STATE_BUFFERING
+
+            // 1) 卡顿自动无感切最快线路：连续转圈超过 5.5 秒（22 * 250ms）自动切换延迟最低的备用线并续接秒数
+            if (!isLive && isBuffering && !isPaused && !isSeeking && !dpadSeeking && streamUrl.isNotBlank()) {
+                stallTicks++
+                if (stallTicks >= 22) {
+                    stallTicks = 0
+                    tryAutoFailover("当前线路卡顿")
+                }
+            } else {
+                stallTicks = 0
+            }
 
             if (!isSeeking && !dpadSeeking) {
                 positionSec = pos
@@ -464,6 +501,22 @@ fun ExoPlayerScreen(
 
             if (!isLive && tick % 32 == 0 && pos > 5.0) {
                 onSaveProgress(currentEpIdx, pos.toLong(), dur.toLong())
+            }
+
+            // 2) 下一集片尾 30 秒提前预加载（预清洗下一集 .m3u8 + 预热首片连接，实现几乎 0 秒连播）
+            if (!isLive && !isPaused && !prefetchedNextForEp && dur > 45.0) {
+                val outroOffset = if (savedOutroSec > 5L) savedOutroSec.toDouble() else 0.0
+                val effectiveRemaining = (dur - pos) - outroOffset
+                if (effectiveRemaining in 1.5..32.0) {
+                    val epList = currentLine?.episodes ?: emptyList()
+                    val curPos = epList.indexOfFirst { it.index == currentEpIdx }
+                    val nextEp = if (curPos >= 0) epList.getOrNull(curPos + 1) else null
+                    if (nextEp != null && nextEp.streamUrl.isNotBlank()) {
+                        prefetchedNextForEp = true
+                        LocalAdFilterProxy.prefetchNextEpisode(nextEp.streamUrl)
+                        toastMessage = "已预加载下一集「${nextEp.title}」"
+                    }
+                }
             }
 
             if (!isLive && !outroTriggeredForEp && savedOutroSec > 5L && dur > savedOutroSec + 30 && pos >= dur - savedOutroSec && !isPaused) {
@@ -506,6 +559,10 @@ fun ExoPlayerScreen(
                 if (isLive && !audioFallbackTriggered && onFallbackToIjk != null) {
                     audioFallbackTriggered = true
                     onFallbackToIjk("当前频道采用特殊编码，已自动切换 FFmpeg 软解")
+                    return
+                }
+                // 点播线路报错时自动无缝切换最快备用线路并续接秒数
+                if (!isLive && tryAutoFailover("当前线路异常")) {
                     return
                 }
                 isBuffering = false

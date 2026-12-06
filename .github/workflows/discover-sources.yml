@@ -29,6 +29,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 scripts/discover_web_rules.py || true
+      - name: Benchmark all sources (2-pass) and sort fastest first
+        run: python3 scripts/sort_sources_by_speed.py
       - name: Discover & verify global + domestic live IPTV channels
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

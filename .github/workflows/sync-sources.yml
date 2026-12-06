@@ -42,6 +42,8 @@ jobs:
           new_d['sites'] = merged
           json.dump(new_d, open('../sources/cinedeck.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=2)
           PY
+      - name: Benchmark all sources (2-pass) and sort fastest first
+        run: python3 scripts/sort_sources_by_speed.py || true
       - name: Sync bundled Android assets
         run: cp sources/cinedeck.json android/app/src/main/assets/cinedeck.json
       - name: Sync live IPTV playlist (domestic + global verified)

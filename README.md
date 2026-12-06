@@ -31,11 +31,11 @@
 
 | 首页 · 豆瓣榜单与全屏焦点海报 | 片库 · 一级分类与 35 源快捷切换 |
 | :---: | :---: |
-| ![TV 首页](docs/screenshots/tv-home.png) | ![TV 片库](docs/screenshots/tv-library.png) |
+| ![TV 首页](docs/screenshots/tv-home-v2.png) | ![TV 片库](docs/screenshots/tv-library-v2.png) |
 
 | 详情页 · 左右分栏与全网多线路选集 | 电视直播 · 广电监视器三栏布局 |
 | :---: | :---: |
-| ![TV 详情页](docs/screenshots/tv-detail.png) | ![TV 直播](docs/screenshots/tv-live.png) |
+| ![TV 详情页](docs/screenshots/tv-detail-v2.png) | ![TV 直播](docs/screenshots/tv-live.png) |
 
 | 设置中心 · 硬件机型适配、扫码推源与在线 OTA |
 | :---: |

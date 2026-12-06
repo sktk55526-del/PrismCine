@@ -2,9 +2,13 @@ name: Daily Auto Sync PrismCine Sources & Live IPTV
 
 on:
   schedule:
-    # 每天北京时间早上 06:00 自动拉取、清洗、真实验活全部上游源与直播源
-    - cron: "0 22 * * *"
+    # 每天每小时整点自动拉取、清洗、真实验活全部上游源与直播源
+    - cron: "0 * * * *"
   workflow_dispatch:
+
+concurrency:
+  group: sync-sources
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -15,9 +19,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Run PrismCine source verifier (Top 30)
+      - name: Run PrismCine source verifier (with shrink-protection)
         working-directory: rust-core
-        run: cargo run --release --bin cinedeck-sync -- ../sources/upstream.txt ../sources/cinedeck.json
+        run: |
+          cargo run --release --bin cinedeck-sync -- ../sources/upstream.txt /tmp/cinedeck_new.json
+          python3 - <<'PY'
+          import json, urllib.parse
+          new_d = json.load(open('/tmp/cinedeck_new.json', encoding='utf-8'))
+          old_d = json.load(open('../sources/cinedeck.json', encoding='utf-8'))
+          if len(new_d.get('sites', [])) >= 25:
+              merged = new_d['sites']
+          else:
+              seen = set()
+              merged = []
+              for s in new_d.get('sites', []) + old_d.get('sites', []):
+                  h = urllib.parse.urlparse(s.get('api', '')).netloc.lower()
+                  if h and h not in seen:
+                      seen.add(h)
+                      merged.append(s)
+              print(f"Shrink guard active: new={len(new_d.get('sites', []))} -> merged={len(merged)}")
+          new_d['sites'] = merged
+          json.dump(new_d, open('../sources/cinedeck.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=2)
+          PY
       - name: Sync bundled Android assets
         run: cp sources/cinedeck.json android/app/src/main/assets/cinedeck.json
       - name: Sync live IPTV playlist (IPv4 priority)

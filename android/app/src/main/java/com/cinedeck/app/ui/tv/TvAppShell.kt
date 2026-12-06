@@ -64,8 +64,6 @@ import com.cinedeck.app.ui.theme.QrCodeImage
 import com.cinedeck.app.ui.theme.darkroomButton
 import com.cinedeck.app.ui.theme.darkroomChip
 import com.cinedeck.app.ui.theme.darkroomPanel
-import com.cinedeck.app.ui.theme.liquidGlassPill
-import com.cinedeck.app.ui.theme.liquidGlassSurface
 import com.cinedeck.app.ui.theme.tvFocusClickable
 import com.cinedeck.app.update.AppUpdater
 import com.cinedeck.app.update.ReleaseUpdateInfo
@@ -132,8 +130,6 @@ fun TvAppShell(
     repo: CineDeckRepository,
     deviceProfile: DeviceAdaptationProfile? = null,
     navState: TvNavState = remember { TvNavState() },
-    glassOpacity: Int,
-    onGlassOpacityChange: (Int) -> Unit,
     onPlayMovie: (UiMovie, Int) -> Unit,
     onExitApp: () -> Unit = {},
     onHomeReady: () -> Unit = {}
@@ -351,8 +347,14 @@ fun TvAppShell(
 
     LaunchedEffect(Unit) {
         reloadAllData()
-        // 后台静默同步 GitHub 每日自动维护的最新片源（免重装自动热更）
-        repo.syncCloudDailySources(force = false)
+        // 后台静默同步 GitHub 每日自动维护的最新片源（免重装自动热更），同步完立刻刷新站点与分类
+        repo.syncCloudDailySources(force = false).onSuccess {
+            configuredSites = repo.getConfiguredSites()
+            activeSiteKey = repo.activeSiteKey ?: configuredSites.firstOrNull()?.key
+            if (categories.size <= 1) {
+                categories = repo.loadCategories()
+            }
+        }
         // 启动 2 秒后后台静默检测 GitHub / 云端 OTA 更新
         if (repo.updateFeedUrl.isNotBlank()) {
             delay(2000)
@@ -365,7 +367,13 @@ fun TvAppShell(
     }
 
     LaunchedEffect(activeTab) {
-        if (activeTab == TvTab.History) {
+        if (activeTab == TvTab.Library) {
+            configuredSites = repo.getConfiguredSites()
+            activeSiteKey = repo.activeSiteKey ?: configuredSites.firstOrNull()?.key
+            if (categories.size <= 1) {
+                categories = repo.loadCategories()
+            }
+        } else if (activeTab == TvTab.History) {
             historyMovies = repo.loadWatchHistory()
             favoriteMovies = repo.loadFavorites()
             configuredSites = repo.getConfiguredSites()
@@ -789,15 +797,13 @@ fun TvAppShell(
                 TvTab.Settings -> TvSettingsContent(
                     repo = repo,
                     deviceProfile = deviceProfile,
-                    glassOpacity = glassOpacity,
-                    onGlassOpacityChange = onGlassOpacityChange,
                     hwDecode = hwDecode,
                     skipIntroSec = skipIntroSec,
                     adFilterEnabled = adFilterEnabled,
                     useExoPlayer = useExoPlayer,
                     onToggleHwDecode = {
                         hwDecode = !hwDecode
-                        repo.savePreferences(glassOpacity, hwDecode, skipIntroSec)
+                        repo.savePreferences(hwDecode, skipIntroSec)
                     },
                     onToggleAdFilter = {
                         adFilterEnabled = !adFilterEnabled
@@ -811,7 +817,7 @@ fun TvAppShell(
                         val opts = listOf(0, 60, 90, 120)
                         val next = opts[(opts.indexOf(skipIntroSec) + 1) % opts.size]
                         skipIntroSec = next
-                        repo.savePreferences(glassOpacity, hwDecode, next)
+                        repo.savePreferences(hwDecode, next)
                     },
                     onSaveIptvUrl = { newUrl ->
                         repo.saveIptvM3uUrl(newUrl)
@@ -842,7 +848,7 @@ fun TvAppShell(
                     modifier = Modifier
                         .width(560.dp)
                         .heightIn(max = 420.dp)
-                        .liquidGlassSurface(RoundedCornerShape(26.dp), elevated = true)
+                        .darkroomPanel(elevated = true)
                         .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -884,7 +890,7 @@ fun TvAppShell(
                                         libraryLoadJob?.cancel()
                                         reloadAllData()
                                     }
-                                    .liquidGlassPill(selected = selected)
+                                    .darkroomButton(selected = selected)
                                     .padding(horizontal = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -940,7 +946,7 @@ fun TvAppShell(
                 Column(
                     modifier = Modifier
                         .width(380.dp)
-                        .liquidGlassSurface(RoundedCornerShape(30.dp), elevated = true)
+                        .darkroomPanel(elevated = true)
                         .padding(26.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -954,7 +960,7 @@ fun TvAppShell(
                             .fillMaxWidth()
                             .height(42.dp)
                             .tvFocusClickable(shape = RoundedCornerShape(6.dp)) { expandedQrUrl = null }
-                            .liquidGlassPill(selected = true),
+                            .darkroomButton(selected = true),
                         contentAlignment = Alignment.Center
                     ) {
                         Text("关闭（或按返回键）", color = CineDeckColors.DeepNight, fontSize = 13.sp, fontWeight = FontWeight.Medium)
@@ -982,7 +988,7 @@ fun TvAppShell(
                 Column(
                     modifier = Modifier
                         .width(460.dp)
-                        .liquidGlassSurface(RoundedCornerShape(28.dp), elevated = true)
+                        .darkroomPanel(elevated = true)
                         .padding(24.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
@@ -1063,7 +1069,7 @@ fun TvAppShell(
                                         )
                                     }
                                 }
-                                .liquidGlassPill(selected = true),
+                                .darkroomButton(selected = true),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -1082,7 +1088,7 @@ fun TvAppShell(
                                     updateDownloadProgress = -1
                                     updateDialogError = null
                                 }
-                                .liquidGlassPill(false),
+                                .darkroomButton(false),
                             contentAlignment = Alignment.Center
                         ) {
                             Text("稍后再说", color = CineDeckColors.TextPrimary, fontSize = 13.sp)
@@ -1198,7 +1204,7 @@ private fun TvHomeContent(
                         modifier = Modifier
                             .height(40.dp)
                             .tvFocusClickable(shape = btnShape) { onPlay(hero) }
-                            .liquidGlassPill(selected = true)
+                            .darkroomButton(selected = true)
                             .padding(horizontal = 22.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -1208,7 +1214,7 @@ private fun TvHomeContent(
                         modifier = Modifier
                             .height(40.dp)
                             .tvFocusClickable(shape = btnShape) { onOpenDetail(hero) }
-                            .liquidGlassPill(selected = false)
+                            .darkroomButton(selected = false)
                             .padding(horizontal = 18.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -1457,7 +1463,7 @@ private fun TvLibraryContent(
                                 else (realSubs.ifEmpty { rawList }).mapNotNull { it.id }
                                 onSelectGroup(group, subIds)
                             }
-                            .liquidGlassPill(selected = active)
+                            .darkroomButton(selected = active)
                             .padding(horizontal = 16.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -1500,7 +1506,7 @@ private fun TvLibraryContent(
                         .tvFocusClickable(shape = RoundedCornerShape(6.dp)) {
                             densityIdx = (densityIdx + 1) % densityLabels.size
                         }
-                        .liquidGlassPill(false)
+                        .darkroomButton(false)
                         .padding(horizontal = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -1532,7 +1538,7 @@ private fun TvLibraryContent(
                             modifier = Modifier
                                 .height(26.dp)
                                 .tvFocusClickable(shape = RoundedCornerShape(6.dp)) { selectedYear = yr }
-                                .liquidGlassPill(selected = active)
+                                .darkroomButton(selected = active)
                                 .padding(horizontal = 12.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -1557,7 +1563,7 @@ private fun TvLibraryContent(
                                 modifier = Modifier
                                     .height(28.dp)
                                     .tvFocusClickable(shape = RoundedCornerShape(6.dp)) { onSelectSubCategory(null) }
-                                    .liquidGlassPill(selected = allSubActive)
+                                    .darkroomButton(selected = allSubActive)
                                     .padding(horizontal = 12.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1574,7 +1580,7 @@ private fun TvLibraryContent(
                                 modifier = Modifier
                                     .height(28.dp)
                                     .tvFocusClickable(shape = RoundedCornerShape(6.dp)) { onSelectSubCategory(sub) }
-                                    .liquidGlassPill(selected = active)
+                                    .darkroomButton(selected = active)
                                     .padding(horizontal = 12.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -2222,7 +2228,7 @@ private fun TvHistoryContent(
                                     Text(m.lastTimeText.ifBlank { "续播" }, color = CineDeckColors.AccentGold, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace)
                                 }
                             }
-                            // 钨丝琥珀续播进度条
+                            // 钨丝琥珀真实续播进度条（读取 SQLite 保存的真实百分比）
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -2231,7 +2237,7 @@ private fun TvHistoryContent(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxWidth(0.55f)
+                                        .fillMaxWidth((m.progressPercent / 100f).coerceIn(0.04f, 1f))
                                         .fillMaxHeight()
                                         .background(CineDeckColors.AccentAmber)
                                 )
@@ -2368,7 +2374,7 @@ private fun TvLiveContent(
                         modifier = Modifier
                             .height(30.dp)
                             .tvFocusClickable(shape = RoundedCornerShape(6.dp)) { onSelectPreset(preset.id) }
-                            .liquidGlassPill(selected = active)
+                            .darkroomButton(selected = active)
                             .padding(horizontal = 12.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -2387,7 +2393,7 @@ private fun TvLiveContent(
                             modifier = Modifier
                                 .height(30.dp)
                                 .tvFocusClickable(shape = RoundedCornerShape(6.dp)) { onSelectPreset("custom") }
-                                .liquidGlassPill(selected = active)
+                                .darkroomButton(selected = active)
                                 .padding(horizontal = 12.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -2628,7 +2634,7 @@ private fun TvLiveContent(
                                     .tvFocusClickable(shape = RoundedCornerShape(6.dp)) {
                                         onPlayChannel(visibleChannels, focusedChannelIdx.coerceIn(0, (visibleChannels.size - 1).coerceAtLeast(0)))
                                     }
-                                    .liquidGlassPill(selected = true)
+                                    .darkroomButton(selected = true)
                                     .padding(horizontal = 22.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -2640,7 +2646,7 @@ private fun TvLiveContent(
                                     .tvFocusClickable(shape = RoundedCornerShape(6.dp)) {
                                         favNames = IptvRepository.toggleFavoriteChannel(context, previewChannel.name)
                                     }
-                                    .liquidGlassPill(selected = false)
+                                    .darkroomButton(selected = false)
                                     .padding(horizontal = 16.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -2662,8 +2668,6 @@ private fun TvLiveContent(
 private fun TvSettingsContent(
     repo: CineDeckRepository,
     deviceProfile: DeviceAdaptationProfile?,
-    glassOpacity: Int,
-    onGlassOpacityChange: (Int) -> Unit,
     hwDecode: Boolean,
     skipIntroSec: Int,
     adFilterEnabled: Boolean,

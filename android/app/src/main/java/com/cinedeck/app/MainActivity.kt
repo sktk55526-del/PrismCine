@@ -36,9 +36,7 @@ import com.cinedeck.app.player.ExoPlayerScreen
 import com.cinedeck.app.player.IjkPlayerScreen
 import com.cinedeck.app.player.LocalAdFilterProxy
 import com.cinedeck.app.ui.mobile.MobileAppShell
-import com.cinedeck.app.ui.theme.LiquidGlassConfig
 import com.cinedeck.app.ui.theme.PosterImageLoader
-import com.cinedeck.app.ui.theme.ProvideLiquidGlass
 import com.cinedeck.app.ui.tv.TvAppShell
 import com.cinedeck.app.ui.tv.TvNavState
 import kotlinx.coroutines.launch
@@ -67,7 +65,6 @@ class MainActivity : ComponentActivity() {
         val isTv = if (intent.getBooleanExtra("force_mobile", false)) false else isTelevisionDevice()
 
         setContent {
-            var glassOpacity by remember { mutableIntStateOf(repo.glassOpacity) }
             var playingMovie by remember { mutableStateOf<Pair<UiMovie, Int>?>(null) }
             var activeLines by remember { mutableStateOf<List<UiPlayLine>>(emptyList()) }
             var showSplash by remember { mutableStateOf(true) }
@@ -109,13 +106,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            ProvideLiquidGlass(
-                config = LiquidGlassConfig(
-                    opacity = glassOpacity / 100f,
-                    lowPowerMode = deviceProfile.lowPowerGlass
-                )
-            ) {
-                Box(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.fillMaxSize()) {
                     val playing = playingMovie
                 if (playing != null) {
                     val isLive = playing.first.siteKey == "iptv"
@@ -179,11 +170,6 @@ class MainActivity : ComponentActivity() {
                             repo = repo,
                             deviceProfile = deviceProfile,
                             navState = tvNavState,
-                            glassOpacity = glassOpacity,
-                            onGlassOpacityChange = {
-                                glassOpacity = it
-                                repo.savePreferences(it, repo.hwDecode)
-                            },
                             onPlayMovie = onPlay,
                             onExitApp = { finish() },
                             onHomeReady = { homeDataReady = true }
@@ -191,11 +177,6 @@ class MainActivity : ComponentActivity() {
                     } else {
                         MobileAppShell(
                             repo = repo,
-                            glassOpacity = glassOpacity,
-                            onGlassOpacityChange = {
-                                glassOpacity = it
-                                repo.savePreferences(it, repo.hwDecode)
-                            },
                             onPlayMovie = onPlay,
                             onHomeReady = { homeDataReady = true }
                         )
@@ -247,7 +228,6 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-            }
         }
     }
 }

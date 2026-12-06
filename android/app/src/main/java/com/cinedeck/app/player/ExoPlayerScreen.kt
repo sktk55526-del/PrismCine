@@ -73,8 +73,7 @@ import com.cinedeck.app.bridge.RemoteCommand
 import com.cinedeck.app.bridge.UiMovie
 import com.cinedeck.app.bridge.UiPlayLine
 import com.cinedeck.app.ui.theme.CineDeckColors
-import com.cinedeck.app.ui.theme.liquidGlassPill
-import com.cinedeck.app.ui.theme.liquidGlassSurface
+import com.cinedeck.app.ui.theme.darkroomButton
 import com.cinedeck.app.ui.theme.tvFocusClickable
 import kotlinx.coroutines.delay
 
@@ -821,7 +820,7 @@ fun ExoPlayerScreen(
                                             isMuted = !isMuted
                                             exoPlayer.volume = if (isMuted) 0f else 1f
                                             toastMessage = if (isMuted) "已静音" else "已取消静音"
-                                        }.liquidGlassPill(selected = isMuted),
+                                        }.darkroomButton(selected = isMuted),
                                         contentAlignment = Alignment.Center
                                     ) { Text(if (isMuted) "取消静音" else "静音", color = if (isMuted) CineDeckColors.DeepNight else CineDeckColors.TextPrimary, fontSize = 11.sp) }
                                     Box(
@@ -830,7 +829,7 @@ fun ExoPlayerScreen(
                                             audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
                                             currentVolume = next
                                             if (isMuted && next > 0) { isMuted = false; exoPlayer.volume = 1f }
-                                        }.liquidGlassPill(false),
+                                        }.darkroomButton(false),
                                         contentAlignment = Alignment.Center
                                     ) { Text("－", color = CineDeckColors.TextPrimary, fontSize = 13.sp) }
                                     Box(
@@ -839,7 +838,7 @@ fun ExoPlayerScreen(
                                             audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
                                             currentVolume = next
                                             if (isMuted) { isMuted = false; exoPlayer.volume = 1f }
-                                        }.liquidGlassPill(false),
+                                        }.darkroomButton(false),
                                         contentAlignment = Alignment.Center
                                     ) { Text("＋", color = CineDeckColors.TextPrimary, fontSize = 13.sp) }
                                 }
@@ -854,7 +853,7 @@ fun ExoPlayerScreen(
                                                         .setOverrideForType(TrackSelectionOverride(opt.group.mediaTrackGroup, opt.trackIndex))
                                                         .build()
                                                     toastMessage = "已切换音轨：${opt.label}"
-                                                }.liquidGlassPill(selected = opt.selected),
+                                                }.darkroomButton(selected = opt.selected),
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 Text(opt.label, color = if (opt.selected) CineDeckColors.DeepNight else CineDeckColors.TextPrimary, fontSize = 10.sp, maxLines = 1)
@@ -872,7 +871,7 @@ fun ExoPlayerScreen(
                                             val sec = positionSec.toLong().coerceAtLeast(1L)
                                             savedIntroSec = sec; onSaveSeriesSkipIntro(sec)
                                             toastMessage = "已记住本剧片头：${exoFormatTime(sec.toDouble())}"
-                                        }.liquidGlassPill(false),
+                                        }.darkroomButton(false),
                                         contentAlignment = Alignment.Center
                                     ) { Text("设当前为片头", color = CineDeckColors.TextPrimary, fontSize = 11.sp) }
                                     Box(
@@ -880,7 +879,7 @@ fun ExoPlayerScreen(
                                             val rem = (durationSec - positionSec).toLong().coerceAtLeast(5L)
                                             savedOutroSec = rem; onSaveSeriesSkipOutro(rem)
                                             toastMessage = "已记住本剧片尾：最后 ${rem}s 跳下集"
-                                        }.liquidGlassPill(false),
+                                        }.darkroomButton(false),
                                         contentAlignment = Alignment.Center
                                     ) { Text("设当前为片尾", color = CineDeckColors.TextPrimary, fontSize = 11.sp) }
                                 }
@@ -908,7 +907,7 @@ fun ExoPlayerScreen(
                                             toastMessage = "正在挂载外挂字幕..."
                                             showToolsDrawer = false
                                         }
-                                    }.liquidGlassPill(selected = true),
+                                    }.darkroomButton(selected = true),
                                     contentAlignment = Alignment.Center
                                 ) { Text("加载外挂字幕", color = CineDeckColors.DeepNight, fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
                             }

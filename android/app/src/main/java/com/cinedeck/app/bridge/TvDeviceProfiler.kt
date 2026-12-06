@@ -14,14 +14,13 @@ data class DeviceAdaptationProfile(
     val maxBufferMs: Int,
     val playbackStartMs: Int,
     val rebufferMs: Int,
-    val lowPowerGlass: Boolean,
     val summaryText: String
 )
 
 /**
  * 电视机型、芯片与内存智能识别适配引擎：
  * - 自动识别 华为/荣耀智慧屏 (鸿鹄/海思)、小米/红米电视 (晶晨/联发科)、海信/TCL/雷鸟/索尼/当贝等设备
- * - 根据真实运存 (1.5GB/2GB vs 3GB/4GB+) 自动分配最稳的 ExoPlayer 缓冲与液态玻璃功耗档位
+ * - 根据真实运存 (1.5GB/2GB vs 3GB/4GB+) 自动分配最稳的 ExoPlayer 缓冲档位
  */
 object TvDeviceProfiler {
 
@@ -67,7 +66,6 @@ object TvDeviceProfiler {
         }
 
         val isHuaweiHonor = brandLabel.contains("华为") || brandLabel.contains("荣耀")
-        val lowPowerGlass = isLowRam || isHuaweiHonor || Build.VERSION.SDK_INT < Build.VERSION_CODES.S
 
         // 根据内存与芯片自动分配最稳的缓冲档位：
         // - 2GB 及以下（如荣耀 X1 / 华为 SE / 红米入门款）：紧凑内存缓冲防 OOM，0.5s 秒开
@@ -94,7 +92,6 @@ object TvDeviceProfiler {
             maxBufferMs = maxBuf,
             playbackStartMs = startMs,
             rebufferMs = rebufMs,
-            lowPowerGlass = lowPowerGlass,
             summaryText = "$brandLabel · $chipLabel · $ramGbText · $modeTag"
         )
     }

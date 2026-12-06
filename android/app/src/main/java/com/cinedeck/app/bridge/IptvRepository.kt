@@ -50,7 +50,7 @@ object IptvRepository {
             urls = listOf(
                 "https://live.zbds.top/tv/iptv4.m3u",
                 "https://cdn.jsdelivr.net/gh/sktk55526-del/PrismCine@main/sources/live.m3u",
-                "https://ghfast.top/https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv4/result.m3u",
+                "https://gh-proxy.com/https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv4/result.m3u",
                 "https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv4/result.m3u"
             )
         ),
@@ -58,7 +58,7 @@ object IptvRepository {
             id = "guovin_ipv4",
             label = "Guovin 测速 IPv4",
             urls = listOf(
-                "https://ghfast.top/https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv4/result.m3u",
+                "https://gh-proxy.com/https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv4/result.m3u",
                 "https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv4/result.m3u"
             )
         ),
@@ -150,16 +150,9 @@ object IptvRepository {
     }
 
     val defaultChannels: List<IptvChannel> = listOf(
-        IptvChannel("4K 超清测试台 · Mux", "推荐测试", "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"),
-        IptvChannel("影视综合测试台 · BipBop", "推荐测试", "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8"),
-        IptvChannel("动画剧场测试 · Tears of Steel", "推荐测试", "https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8"),
-        IptvChannel("CCTV-1 综合 (IPv4 公开源)", "央视", "http://39.134.115.163:8080/PLTV/88888910/224/3221225618/index.m3u8"),
-        IptvChannel("CCTV-5 体育 (IPv4 公开源)", "央视", "http://39.134.115.163:8080/PLTV/88888910/224/3221225633/index.m3u8"),
-        IptvChannel("CCTV-6 电影 (IPv4 公开源)", "央视", "http://39.134.115.163:8080/PLTV/88888910/224/3221225634/index.m3u8"),
-        IptvChannel("CCTV-13 新闻 (IPv4 公开源)", "央视", "http://39.134.115.163:8080/PLTV/88888910/224/3221225641/index.m3u8"),
-        IptvChannel("湖南卫视 (公开源)", "卫视", "http://39.134.115.163:8080/PLTV/88888910/224/3221225667/index.m3u8"),
-        IptvChannel("浙江卫视 (公开源)", "卫视", "http://39.134.115.163:8080/PLTV/88888910/224/3221225668/index.m3u8"),
-        IptvChannel("江苏卫视 (公开源)", "卫视", "http://39.134.115.163:8080/PLTV/88888910/224/3221225669/index.m3u8")
+        IptvChannel("CCTV-13 新闻", "央视", "http://ali-m-l.cztv.com/channels/lantian/channel21/1080p.m3u8"),
+        IptvChannel("浙江卫视 1080P", "卫视", "https://ali-m-l.cztv.com/channels/lantian/channel001/1080p.m3u8"),
+        IptvChannel("湖南卫视 1080P", "卫视", "http://hlsal-ldvt.qing.mgtv.com/nn_live/nn_x64/Y2RuZXhfaWQ9YWxfaGxzX2xkdnQmZT02OTE0NjA0JnY9MSZpZD1ITldTWkdTVCZzPTcwN2RiYTc2YzJjNmJmMTQ4MmUyZGYzOWU2NWM3YWFi/HNWSZGST.m3u8")
     )
 
     suspend fun loadChannels(customM3uUrl: String, presetId: String = "ipv4_fast"): List<IptvChannel> = withContext(Dispatchers.IO) {

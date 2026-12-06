@@ -1,6 +1,5 @@
 package com.cinedeck.app.ui.theme
 
-import android.os.Build
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -11,14 +10,11 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
@@ -28,7 +24,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
@@ -37,15 +32,8 @@ import androidx.compose.ui.zIndex
 
 /**
  * PrismCine · 柯达 35mm 胶片暗房设计系统（Suite G）
- * 彻底移除液态玻璃模糊/高光折射，采用哑光暗房底片材质 + 1dp 精密细线 + 钨丝琥珀光学取景器焦点框。
+ * 哑光暗房底片材质 + 1dp 精密细线 + 钨丝双层柔光环焦点框。
  */
-data class LiquidGlassConfig(
-    val opacity: Float = 0.94f,
-    val lowPowerMode: Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
-)
-
-val LocalLiquidGlass = staticCompositionLocalOf { LiquidGlassConfig() }
-
 object CineDeckColors {
     val DeepNight = Color(0xFF14110F)       // 暖炭暗房画布
     val FilmSurface = Color(0xFF1E1A17)     // 熏黑哑光底片面板
@@ -62,14 +50,6 @@ object CineDeckColors {
     val StatusHealthy = Color(0xFF4ADE80)   // 健康绿灯
     val StatusError = Color(0xFFD93829)     // 暗房警示红
     val ProgressBlue = Color(0xFFF59E0B)    // 钨丝琥珀进度条
-}
-
-@Composable
-fun ProvideLiquidGlass(
-    config: LiquidGlassConfig,
-    content: @Composable () -> Unit
-) {
-    CompositionLocalProvider(LocalLiquidGlass provides config, content = content)
 }
 
 /**
@@ -107,7 +87,7 @@ fun KodakSprocketStrip(modifier: Modifier = Modifier) {
 }
 
 /**
- * 纯哑光暗房面板（零玻璃渐变、零镜面反光）
+ * 纯哑光暗房面板
  */
 @Composable
 fun Modifier.darkroomPanel(
@@ -143,7 +123,7 @@ fun Modifier.darkroomButton(selected: Boolean = false): Modifier {
 }
 
 /**
- * 暗房 5dp 筛选标签（选中态：半透琥珀底 + 1dp 琥珀细框，不再刺眼大黄块）
+ * 暗房 5dp 筛选标签（选中态：半透琥珀底 + 1dp 琥珀细框）
  */
 @Composable
 fun Modifier.darkroomChip(selected: Boolean = false): Modifier {
@@ -161,24 +141,9 @@ fun Modifier.darkroomChip(selected: Boolean = false): Modifier {
     }
 }
 
-// 兼容旧引用：全部统一映射到哑光柯达暗房材质（彻底告别液态玻璃）
-@Composable
-fun Modifier.liquidGlassSurface(
-    shape: Shape = RoundedCornerShape(8.dp),
-    elevated: Boolean = false,
-    borderWidth: Dp = 1.dp
-): Modifier = darkroomPanel(
-    shape = RoundedCornerShape(8.dp),
-    elevated = elevated,
-    borderWidth = borderWidth
-)
-
-@Composable
-fun Modifier.liquidGlassPill(selected: Boolean = false): Modifier = darkroomButton(selected = selected)
-
 /**
  * TV 遥控器焦点框（款式 2 · 钨丝双层柔光环）：
- * - 内圈 2.5dp 极亮底片金实框 + 外层柔和钨丝琥珀双层光晕，客厅 4 米外一眼锁焦。
+ * - 内圈 2.4dp 极亮底片金实框 + 外层柔和钨丝琥珀双层光晕，客厅 4 米外一眼锁焦。
  */
 @Composable
 fun Modifier.tvFocusClickable(

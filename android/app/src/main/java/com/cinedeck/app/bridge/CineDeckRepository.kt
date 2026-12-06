@@ -92,7 +92,6 @@ class CineDeckRepository(private val appContext: Context) {
         .readTimeout(8, TimeUnit.SECONDS)
         .build()
 
-    var glassOpacity: Int = 44
     var hwDecode: Boolean = true
     var skipIntroSec: Int = 90
     var adFilterEnabled: Boolean = prefs.getBoolean("ad_filter_enabled", true)
@@ -119,7 +118,6 @@ class CineDeckRepository(private val appContext: Context) {
                 if (cfg.subscriptionUrl.isNotBlank()) {
                     subscriptionUrl = cfg.subscriptionUrl
                 }
-                glassOpacity = cfg.glassOpacity.toInt()
                 hwDecode = cfg.hwDecode
                 skipIntroSec = cfg.skipIntroSec.toInt()
             }
@@ -212,6 +210,10 @@ class CineDeckRepository(private val appContext: Context) {
         )
     }
 
+    private val blockedCategoryKeywords = listOf("伦理", "福利", "里番", "写真", "擦边", "三级", "两性", "理论片")
+    private fun isSafeCategory(category: String): Boolean =
+        blockedCategoryKeywords.none { kw -> category.contains(kw) }
+
     suspend fun loadHomeFeed(pages: Int = 2): List<UiMovie> = withContext(Dispatchers.IO) {
         val eng = engine ?: return@withContext demoMovies
         // 1) 如果已配置远程订阅链接且本地无站点，优先拉取远程
@@ -222,13 +224,14 @@ class CineDeckRepository(private val appContext: Context) {
                 }
             }
         }
-        // 2) 如果本地无站点，或 APK 升级后内置的 cinedeck.json 有更新（且用户未配私有订阅），自动导入最新开箱纯净源
+        // 2) 如果本地无站点，或 APK 升级后内置的 cinedeck.json 有更新/源数量更多（且用户未配私有订阅），自动导入最新开箱纯净源
         runCatching {
             val bundled = appContext.assets.open("cinedeck.json").bufferedReader().use { it.readText() }
             val bundledHash = bundled.hashCode()
+            val bundledCount = Regex("\"api\"\\s*:\\s*\"http").findAll(bundled).count()
             val savedHash = prefs.getInt("bundled_sources_hash", 0)
             val currentSites = eng.getConfig().sites
-            if (currentSites.isEmpty() || (subscriptionUrl.isBlank() && bundledHash != savedHash)) {
+            if (currentSites.isEmpty() || (subscriptionUrl.isBlank() && (bundledHash != savedHash || currentSites.size < bundledCount))) {
                 eng.importSubscriptionJson(bundled)
                 prefs.edit().putInt("bundled_sources_hash", bundledHash).apply()
             }
@@ -244,7 +247,7 @@ class CineDeckRepository(private val appContext: Context) {
         }
         pageResults.forEach { pageList ->
             pageList.forEach { m ->
-                if (seenIds.add("${m.siteKey}_${m.id}")) {
+                if (isSafeCategory(m.category) && seenIds.add("${m.siteKey}_${m.id}")) {
                     merged.add(m.toUi(merged.size))
                 }
             }
@@ -253,10 +256,14 @@ class CineDeckRepository(private val appContext: Context) {
     }
 
     suspend fun loadCategories(): List<UiCategory> = withContext(Dispatchers.IO) {
-        cachedCategories?.let { return@withContext it }
+        cachedCategories?.let { if (it.size > 1) return@withContext it }
         val all = mutableListOf(UiCategory(null, "全部"))
         val eng = engine ?: return@withContext all
-        val remote = runCatching { eng.fetchCategories(activeSiteKey) }.getOrNull().orEmpty()
+        var remote = runCatching { eng.fetchCategories(activeSiteKey) }.getOrNull().orEmpty()
+        if (remote.isEmpty()) {
+            kotlinx.coroutines.delay(400)
+            remote = runCatching { eng.fetchCategories(activeSiteKey) }.getOrNull().orEmpty()
+        }
         val blocked = listOf("伦理", "福利", "里番", "写真", "解说", "擦边", "三级", "两性", "资讯", "公告", "头条")
         remote
             .filter { c -> blocked.none { kw -> c.name.contains(kw) } }
@@ -271,6 +278,7 @@ class CineDeckRepository(private val appContext: Context) {
         val eng = engine ?: return@withContext emptyList()
         val list = runCatching {
             eng.fetchCategoryFeed(activeSiteKey, categoryId, page.toUInt())
+                .filter { isSafeCategory(it.category) }
                 .mapIndexed { idx, m -> m.toUi(idx + page * 20) }
         }.getOrDefault(emptyList())
         if (list.isNotEmpty()) pageCache[cacheKey] = list
@@ -564,13 +572,12 @@ class CineDeckRepository(private val appContext: Context) {
         combined
     }
 
-    fun savePreferences(opacity: Int, hw: Boolean, skipIntro: Int = skipIntroSec) {
-        glassOpacity = opacity
+    fun savePreferences(hw: Boolean, skipIntro: Int = skipIntroSec) {
         hwDecode = hw
         skipIntroSec = skipIntro
         engine?.let {
             runCatching {
-                it.saveUiPreferences(opacity.toUByte(), hw, skipIntro.toUInt(), 120u)
+                it.saveUiPreferences(50u, hw, skipIntro.toUInt(), 120u)
             }
         }
     }
@@ -821,12 +828,12 @@ class CineDeckRepository(private val appContext: Context) {
         }
         val now = System.currentTimeMillis()
         val lastSync = prefs.getLong("last_cloud_source_sync_ms", 0L)
-        if (!force && now - lastSync < 12L * 3600L * 1000L) {
+        if (!force && now - lastSync < 1L * 3600L * 1000L) {
             return@withContext Result.success(getConfiguredSites().size)
         }
         val mirrors = listOf(
             "https://cdn.jsdelivr.net/gh/sktk55526-del/PrismCine@main/sources/cinedeck.json",
-            "https://ghfast.top/https://raw.githubusercontent.com/sktk55526-del/PrismCine/main/sources/cinedeck.json",
+            "https://gh-proxy.com/https://raw.githubusercontent.com/sktk55526-del/PrismCine/main/sources/cinedeck.json",
             "https://raw.githubusercontent.com/sktk55526-del/PrismCine/main/sources/cinedeck.json"
         )
         val localCount = getConfiguredSites().size

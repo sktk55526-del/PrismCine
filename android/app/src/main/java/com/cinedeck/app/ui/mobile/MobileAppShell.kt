@@ -51,8 +51,8 @@ import com.cinedeck.app.bridge.UiSiteStatus
 import com.cinedeck.app.ui.theme.CineDeckColors
 import com.cinedeck.app.ui.theme.CinePosterImage
 import com.cinedeck.app.ui.theme.PosterImageLoader
-import com.cinedeck.app.ui.theme.liquidGlassPill
-import com.cinedeck.app.ui.theme.liquidGlassSurface
+import com.cinedeck.app.ui.theme.darkroomButton
+import com.cinedeck.app.ui.theme.darkroomPanel
 import com.cinedeck.app.update.AppUpdater
 import com.cinedeck.app.update.ReleaseUpdateInfo
 import kotlinx.coroutines.launch
@@ -84,8 +84,6 @@ private enum class ProfileSubTab(val label: String) {
 @Composable
 fun MobileAppShell(
     repo: CineDeckRepository,
-    glassOpacity: Int,
-    onGlassOpacityChange: (Int) -> Unit,
     onPlayMovie: (UiMovie, Int) -> Unit,
     onHomeReady: () -> Unit = {}
 ) {
@@ -213,7 +211,23 @@ fun MobileAppShell(
 
     LaunchedEffect(Unit) {
         reloadAllData()
-        repo.syncCloudDailySources(force = false)
+        repo.syncCloudDailySources(force = false).onSuccess {
+            sites = repo.getConfiguredSites()
+            activeSiteKey = repo.activeSiteKey ?: sites.firstOrNull()?.key
+            if (categories.size <= 1) {
+                categories = repo.loadCategories()
+            }
+        }
+    }
+
+    LaunchedEffect(activeTab) {
+        if (activeTab == MobileTab.Library) {
+            sites = repo.getConfiguredSites()
+            activeSiteKey = repo.activeSiteKey ?: sites.firstOrNull()?.key
+            if (categories.size <= 1) {
+                categories = repo.loadCategories()
+            }
+        }
     }
 
     // 返回键：先退出详情页 -> 非首页回到首页
@@ -442,11 +456,9 @@ fun MobileAppShell(
                         repo = repo,
                         sites = sites,
                         activeSiteKey = activeSiteKey,
-                        glassOpacity = glassOpacity,
                         useExoPlayer = useExoPlayer,
                         hwDecode = hwDecode,
                         adFilterEnabled = adFilterEnabled,
-                        onGlassOpacityChange = onGlassOpacityChange,
                         onSelectSite = { key ->
                             activeSiteKey = key
                             repo.selectActiveSite(key)
@@ -459,7 +471,7 @@ fun MobileAppShell(
                         },
                         onToggleHwDecode = {
                             hwDecode = !hwDecode
-                            repo.savePreferences(glassOpacity, hwDecode)
+                            repo.savePreferences(hwDecode)
                         },
                         onToggleAdFilter = {
                             adFilterEnabled = !adFilterEnabled
@@ -579,7 +591,7 @@ private fun MobileHomeContent(
                 Box(
                     modifier = Modifier
                         .height(32.dp)
-                        .liquidGlassPill(selected = active)
+                        .darkroomButton(selected = active)
                         .clickable { onSelectBoard(b) }
                         .padding(horizontal = 14.dp),
                     contentAlignment = Alignment.Center
@@ -626,7 +638,7 @@ private fun MobileHomeContent(
                         Box(
                             modifier = Modifier
                                 .size(40.dp)
-                                .liquidGlassPill(selected = true)
+                                .darkroomButton(selected = true)
                                 .clickable { onQuickPlay(hero) },
                             contentAlignment = Alignment.Center
                         ) {
@@ -716,7 +728,7 @@ private fun MobileLibraryContent(
             Box(
                 modifier = Modifier
                     .height(30.dp)
-                    .liquidGlassPill(false)
+                    .darkroomButton(false)
                     .clickable { showSitePicker = true }
                     .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center
@@ -730,7 +742,7 @@ private fun MobileLibraryContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 460.dp)
-                        .liquidGlassSurface(RoundedCornerShape(24.dp), elevated = true)
+                        .darkroomPanel(elevated = true)
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -749,7 +761,7 @@ private fun MobileLibraryContent(
                             Box(
                                 modifier = Modifier
                                     .height(38.dp)
-                                    .liquidGlassPill(selected = selected)
+                                    .darkroomButton(selected = selected)
                                     .clickable {
                                         showSitePicker = false
                                         onSwitchSite(site.key)
@@ -777,7 +789,7 @@ private fun MobileLibraryContent(
                 Box(
                     modifier = Modifier
                         .height(32.dp)
-                        .liquidGlassPill(selected = active)
+                        .darkroomButton(selected = active)
                         .clickable { onSelectGroup(grp) }
                         .padding(horizontal = 14.dp),
                     contentAlignment = Alignment.Center
@@ -792,14 +804,14 @@ private fun MobileLibraryContent(
                 item {
                     val active = selectedSubCategory == null
                     Box(
-                        modifier = Modifier.height(28.dp).liquidGlassPill(selected = active).clickable { onSelectSubCategory(null) }.padding(horizontal = 10.dp),
+                        modifier = Modifier.height(28.dp).darkroomButton(selected = active).clickable { onSelectSubCategory(null) }.padding(horizontal = 10.dp),
                         contentAlignment = Alignment.Center
                     ) { Text("全部$selectedGroup", color = if (active) CineDeckColors.DeepNight else CineDeckColors.TextSecondary, fontSize = 11.sp) }
                 }
                 items(subCategories) { sub ->
                     val active = sub.id == selectedSubCategory
                     Box(
-                        modifier = Modifier.height(28.dp).liquidGlassPill(selected = active).clickable { onSelectSubCategory(sub.id) }.padding(horizontal = 10.dp),
+                        modifier = Modifier.height(28.dp).darkroomButton(selected = active).clickable { onSelectSubCategory(sub.id) }.padding(horizontal = 10.dp),
                         contentAlignment = Alignment.Center
                     ) { Text(sub.name, color = if (active) CineDeckColors.DeepNight else CineDeckColors.TextSecondary, fontSize = 11.sp) }
                 }
@@ -810,7 +822,7 @@ private fun MobileLibraryContent(
             items(years) { y ->
                 val active = y == selectedYear
                 Box(
-                    modifier = Modifier.height(26.dp).liquidGlassPill(selected = active).clickable { onSelectYear(y) }.padding(horizontal = 10.dp),
+                    modifier = Modifier.height(26.dp).darkroomButton(selected = active).clickable { onSelectYear(y) }.padding(horizontal = 10.dp),
                     contentAlignment = Alignment.Center
                 ) { Text(y, color = if (active) CineDeckColors.DeepNight else CineDeckColors.TextMuted, fontSize = 10.sp) }
             }
@@ -836,7 +848,7 @@ private fun MobileLibraryContent(
                             .fillMaxWidth()
                             .padding(vertical = 8.dp)
                             .height(40.dp)
-                            .liquidGlassPill(false)
+                            .darkroomButton(false)
                             .clickable(enabled = !isLoadingMore) { onLoadMore() },
                         contentAlignment = Alignment.Center
                     ) {
@@ -892,7 +904,7 @@ private fun MobileLiveContent(
                 Box(
                     modifier = Modifier
                         .height(30.dp)
-                        .liquidGlassPill(selected = active)
+                        .darkroomButton(selected = active)
                         .clickable { onSelectPreset(preset.id) }
                         .padding(horizontal = 12.dp),
                     contentAlignment = Alignment.Center
@@ -906,7 +918,7 @@ private fun MobileLiveContent(
                     Box(
                         modifier = Modifier
                             .height(30.dp)
-                            .liquidGlassPill(selected = active)
+                            .darkroomButton(selected = active)
                             .clickable { onSelectPreset("custom") }
                             .padding(horizontal = 12.dp),
                         contentAlignment = Alignment.Center
@@ -939,7 +951,7 @@ private fun MobileLiveContent(
                 Box(
                     modifier = Modifier
                         .height(30.dp)
-                        .liquidGlassPill(selected = active)
+                        .darkroomButton(selected = active)
                         .clickable { selectedGroup = g }
                         .padding(horizontal = 12.dp),
                     contentAlignment = Alignment.Center
@@ -955,7 +967,7 @@ private fun MobileLiveContent(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .liquidGlassSurface(RoundedCornerShape(16.dp))
+                        .darkroomPanel()
                         .clickable { onPlayChannel(visibleChannels, idx) }
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1014,7 +1026,7 @@ private fun MobileSearchContent(
             Box(
                 modifier = Modifier
                     .height(48.dp)
-                    .liquidGlassPill(selected = true)
+                    .darkroomButton(selected = true)
                     .clickable(enabled = !isSearching) { onSearch(query) }
                     .padding(horizontal = 18.dp),
                 contentAlignment = Alignment.Center
@@ -1030,7 +1042,7 @@ private fun MobileSearchContent(
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(hotWords) { kw ->
                     Box(
-                        modifier = Modifier.height(32.dp).liquidGlassPill(false).clickable { onSearch(kw) }.padding(horizontal = 12.dp),
+                        modifier = Modifier.height(32.dp).darkroomButton(false).clickable { onSearch(kw) }.padding(horizontal = 12.dp),
                         contentAlignment = Alignment.Center
                     ) { Text(kw, color = CineDeckColors.TextPrimary, fontSize = 12.sp) }
                 }
@@ -1043,7 +1055,7 @@ private fun MobileSearchContent(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(history) { kw ->
                         Box(
-                            modifier = Modifier.height(30.dp).liquidGlassPill(false).clickable { onSearch(kw) }.padding(horizontal = 12.dp),
+                            modifier = Modifier.height(30.dp).darkroomButton(false).clickable { onSearch(kw) }.padding(horizontal = 12.dp),
                             contentAlignment = Alignment.Center
                         ) { Text(kw, color = CineDeckColors.TextSecondary, fontSize = 11.sp) }
                     }
@@ -1056,7 +1068,7 @@ private fun MobileSearchContent(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .liquidGlassSurface(RoundedCornerShape(18.dp))
+                        .darkroomPanel()
                         .clickable { onOpenDetail(m) }
                         .padding(10.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1119,7 +1131,7 @@ private fun MobileDetailScreen(
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Box(
-                modifier = Modifier.size(38.dp).liquidGlassPill(false).clickable { onBack() },
+                modifier = Modifier.size(38.dp).darkroomButton(false).clickable { onBack() },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回", tint = CineDeckColors.TextPrimary, modifier = Modifier.size(18.dp))
@@ -1127,7 +1139,7 @@ private fun MobileDetailScreen(
             Box(
                 modifier = Modifier
                     .height(34.dp)
-                    .liquidGlassPill(selected = isFav)
+                    .darkroomButton(selected = isFav)
                     .clickable {
                         scope.launch {
                             isFav = repo.toggleFavorite(movie)
@@ -1160,7 +1172,7 @@ private fun MobileDetailScreen(
                     modifier = Modifier
                         .padding(top = 4.dp)
                         .height(38.dp)
-                        .liquidGlassPill(selected = true)
+                        .darkroomButton(selected = true)
                         .clickable {
                             val target = movie.copy(preloadedLines = lines)
                             onPlay(target, episodes.firstOrNull()?.index ?: 1)
@@ -1182,7 +1194,7 @@ private fun MobileDetailScreen(
                     Box(
                         modifier = Modifier
                             .height(32.dp)
-                            .liquidGlassPill(selected = active)
+                            .darkroomButton(selected = active)
                             .clickable { activeLineIdx = idx }
                             .padding(horizontal = 12.dp),
                         contentAlignment = Alignment.Center
@@ -1213,7 +1225,7 @@ private fun MobileDetailScreen(
                 Box(
                     modifier = Modifier
                         .height(38.dp)
-                        .liquidGlassPill(false)
+                        .darkroomButton(false)
                         .clickable {
                             val reordered = if (activeLineIdx in lines.indices) {
                                 listOf(lines[activeLineIdx]) + lines.filterIndexed { i, _ -> i != activeLineIdx }
@@ -1239,11 +1251,9 @@ private fun MobileProfileContent(
     repo: CineDeckRepository,
     sites: List<UiSiteStatus>,
     activeSiteKey: String?,
-    glassOpacity: Int,
     useExoPlayer: Boolean,
     hwDecode: Boolean,
     adFilterEnabled: Boolean,
-    onGlassOpacityChange: (Int) -> Unit,
     onSelectSite: (String) -> Unit,
     onSitesUpdated: (List<UiSiteStatus>) -> Unit,
     onTogglePlayerCore: () -> Unit,
@@ -1272,7 +1282,7 @@ private fun MobileProfileContent(
                 Box(
                     modifier = Modifier
                         .height(34.dp)
-                        .liquidGlassPill(selected = active)
+                        .darkroomButton(selected = active)
                         .clickable { onSubTabChange(tab) }
                         .padding(horizontal = 16.dp),
                     contentAlignment = Alignment.Center
@@ -1294,7 +1304,7 @@ private fun MobileProfileContent(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .liquidGlassSurface(RoundedCornerShape(18.dp))
+                                    .darkroomPanel()
                                     .clickable { onResumeMovie(m) }
                                     .padding(12.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1337,7 +1347,7 @@ private fun MobileProfileContent(
                 ) {
                     // TVBox 订阅与片源切换
                     Column(
-                        modifier = Modifier.fillMaxWidth().liquidGlassSurface(RoundedCornerShape(22.dp)).padding(14.dp),
+                        modifier = Modifier.fillMaxWidth().darkroomPanel().padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text("TVBox 订阅与片源", color = CineDeckColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
@@ -1358,7 +1368,7 @@ private fun MobileProfileContent(
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Box(
-                                modifier = Modifier.weight(1f).height(38.dp).liquidGlassPill(selected = true).clickable(enabled = !isSyncing) {
+                                modifier = Modifier.weight(1f).height(38.dp).darkroomButton(selected = true).clickable(enabled = !isSyncing) {
                                     scope.launch {
                                         isSyncing = true
                                         val res = if (subUrlInput.isBlank()) repo.refreshFromLatestSavedUrl() else repo.syncSubscription(subUrlInput)
@@ -1376,7 +1386,7 @@ private fun MobileProfileContent(
                                 contentAlignment = Alignment.Center
                             ) { Text(if (isSyncing) "刷新中..." else "保存并刷新片源", color = CineDeckColors.DeepNight, fontSize = 12.sp, fontWeight = FontWeight.Medium) }
                             Box(
-                                modifier = Modifier.height(38.dp).liquidGlassPill(false).clickable(enabled = !isBenchmarking) {
+                                modifier = Modifier.height(38.dp).darkroomButton(false).clickable(enabled = !isBenchmarking) {
                                     scope.launch {
                                         isBenchmarking = true
                                         val tested = repo.benchmarkAllSites()
@@ -1398,7 +1408,7 @@ private fun MobileProfileContent(
                             items(sites) { site ->
                                 val active = site.key == activeSiteKey
                                 Box(
-                                    modifier = Modifier.height(30.dp).liquidGlassPill(selected = active).clickable { onSelectSite(site.key) }.padding(horizontal = 12.dp),
+                                    modifier = Modifier.height(30.dp).darkroomButton(selected = active).clickable { onSelectSite(site.key) }.padding(horizontal = 12.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     val label = site.pingMs?.let { "${site.name} · ${it}ms" } ?: site.name
@@ -1410,7 +1420,7 @@ private fun MobileProfileContent(
 
                     // 播放与外观设置
                     Column(
-                        modifier = Modifier.fillMaxWidth().liquidGlassSurface(RoundedCornerShape(22.dp)).padding(14.dp),
+                        modifier = Modifier.fillMaxWidth().darkroomPanel().padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -1419,7 +1429,7 @@ private fun MobileProfileContent(
                                 Text("ExoPlayer 极速原色 · IJK 兼容老格式", color = CineDeckColors.TextMuted, fontSize = 10.sp)
                             }
                             Box(
-                                modifier = Modifier.height(32.dp).liquidGlassPill(selected = useExoPlayer).clickable { onTogglePlayerCore() }.padding(horizontal = 14.dp),
+                                modifier = Modifier.height(32.dp).darkroomButton(selected = useExoPlayer).clickable { onTogglePlayerCore() }.padding(horizontal = 14.dp),
                                 contentAlignment = Alignment.Center
                             ) { Text(if (useExoPlayer) "ExoPlayer" else "IJKPlayer", color = if (useExoPlayer) CineDeckColors.DeepNight else CineDeckColors.TextPrimary, fontSize = 11.sp) }
                         }
@@ -1427,7 +1437,7 @@ private fun MobileProfileContent(
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Text("IJK 硬件解码", color = CineDeckColors.TextPrimary, fontSize = 13.sp)
                                 Box(
-                                    modifier = Modifier.height(32.dp).liquidGlassPill(selected = hwDecode).clickable { onToggleHwDecode() }.padding(horizontal = 14.dp),
+                                    modifier = Modifier.height(32.dp).darkroomButton(selected = hwDecode).clickable { onToggleHwDecode() }.padding(horizontal = 14.dp),
                                     contentAlignment = Alignment.Center
                                 ) { Text(if (hwDecode) "已开启" else "已关闭", color = if (hwDecode) CineDeckColors.DeepNight else CineDeckColors.TextPrimary, fontSize = 11.sp) }
                             }
@@ -1435,7 +1445,7 @@ private fun MobileProfileContent(
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("M3U8 切片级去插播广告", color = CineDeckColors.TextPrimary, fontSize = 13.sp)
                             Box(
-                                modifier = Modifier.height(32.dp).liquidGlassPill(selected = adFilterEnabled).clickable { onToggleAdFilter() }.padding(horizontal = 14.dp),
+                                modifier = Modifier.height(32.dp).darkroomButton(selected = adFilterEnabled).clickable { onToggleAdFilter() }.padding(horizontal = 14.dp),
                                 contentAlignment = Alignment.Center
                             ) { Text(if (adFilterEnabled) "已开启" else "已关闭", color = if (adFilterEnabled) CineDeckColors.DeepNight else CineDeckColors.TextPrimary, fontSize = 11.sp) }
                         }
@@ -1456,7 +1466,7 @@ private fun MobileProfileContent(
                                 modifier = Modifier.weight(1f)
                             )
                             Box(
-                                modifier = Modifier.height(42.dp).liquidGlassPill(selected = true).clickable {
+                                modifier = Modifier.height(42.dp).darkroomButton(selected = true).clickable {
                                     onSaveIptvUrl(iptvInput)
                                     statusText = if (iptvInput.isBlank()) "已恢复内置直播源" else "已保存自定义直播源"
                                 }.padding(horizontal = 12.dp),
@@ -1465,13 +1475,13 @@ private fun MobileProfileContent(
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Box(
-                                modifier = Modifier.weight(1f).height(36.dp).liquidGlassPill(false).clickable {
+                                modifier = Modifier.weight(1f).height(36.dp).darkroomButton(false).clickable {
                                     scope.launch { cacheMsg = repo.clearAllCaches() }
                                 },
                                 contentAlignment = Alignment.Center
                             ) { Text(cacheMsg.ifBlank { "清理缓存" }, color = CineDeckColors.TextPrimary, fontSize = 12.sp) }
                             Box(
-                                modifier = Modifier.weight(1f).height(36.dp).liquidGlassPill(selected = updateInfo != null).clickable {
+                                modifier = Modifier.weight(1f).height(36.dp).darkroomButton(selected = updateInfo != null).clickable {
                                     val info = updateInfo
                                     if (info != null) {
                                         if (updateStatus.contains("节点") || updateStatus.contains("下载中")) return@clickable

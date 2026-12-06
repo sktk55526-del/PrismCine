@@ -164,6 +164,10 @@ object IptvRepository {
         IptvChannel("湖南卫视 1080P", "卫视", "http://hlsal-ldvt.qing.mgtv.com/nn_live/nn_x64/Y2RuZXhfaWQ9YWxfaGxzX2xkdnQmZT02OTE0NjA0JnY9MSZpZD1ITldTWkdTVCZzPTcwN2RiYTc2YzJjNmJmMTQ4MmUyZGYzOWU2NWM3YWFi/HNWSZGST.m3u8")
     )
 
+    fun clearCache() {
+        channelCache.clear()
+    }
+
     suspend fun loadChannels(customM3uUrl: String, presetId: String = "ipv4_fast"): List<IptvChannel> = withContext(Dispatchers.IO) {
         val url = customM3uUrl.trim()
         val candidateUrls = when {

@@ -1372,12 +1372,14 @@ private fun MobileProfileContent(
                                     scope.launch {
                                         isSyncing = true
                                         val res = if (subUrlInput.isBlank()) repo.refreshFromLatestSavedUrl() else repo.syncSubscription(subUrlInput)
+                                        IptvRepository.clearCache()
+                                        onSaveIptvUrl(repo.iptvM3uUrl)
                                         isSyncing = false
                                         statusText = res.fold(
                                             onSuccess = { cnt ->
                                                 onSitesUpdated(repo.getConfiguredSites())
                                                 onRefreshFeed()
-                                                "已载入 $cnt 个可用站点"
+                                                "已更新 $cnt 个点播源并刷新全球直播"
                                             },
                                             onFailure = { it.message ?: "刷新失败" }
                                         )

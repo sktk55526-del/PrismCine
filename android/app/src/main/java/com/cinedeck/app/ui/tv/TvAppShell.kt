@@ -2866,28 +2866,69 @@ private fun TvSettingsContent(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("SOURCES & OTA · 片源与更新（${sites.size} 源）", color = CineDeckColors.AccentGold, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                Box(
-                    modifier = Modifier
-                        .height(28.dp)
-                        .tvFocusClickable(shape = RoundedCornerShape(5.dp), enabled = !isBenchmarking) {
-                            scope.launch {
-                                isBenchmarking = true
-                                statusText = "正在并发测速全部 ${sites.size} 个片源站..."
-                                val tested = repo.benchmarkAllSites()
-                                if (tested.isNotEmpty()) {
-                                    sites = tested
-                                    val okCount = tested.count { it.healthy }
-                                    val fastest = tested.firstOrNull { it.healthy }
-                                    statusText = "测速完成：$okCount/${tested.size} 可用 · 最快 ${fastest?.name ?: "-"} (${fastest?.pingMs ?: 0}ms)"
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .height(28.dp)
+                            .tvFocusClickable(shape = RoundedCornerShape(5.dp), enabled = !isSyncing) {
+                                scope.launch {
+                                    isSyncing = true
+                                    statusText = "正在从云端同步最新片源与全球直播源..."
+                                    val res = if (urlInput.isBlank()) {
+                                        repo.syncCloudDailySources(force = true)
+                                    } else {
+                                        repo.syncSubscription(urlInput)
+                                    }
+                                    IptvRepository.clearCache()
+                                    onSaveIptvUrl(repo.iptvM3uUrl)
+                                    sites = repo.getConfiguredSites()
+                                    if (activeSiteKey == null || sites.none { it.key == activeSiteKey }) {
+                                        activeSiteKey = sites.firstOrNull()?.key
+                                    }
+                                    statusText = res.fold(
+                                        onSuccess = {
+                                            onRefreshFeed()
+                                            "更新完成：已同步 ${sites.size} 个点播源并刷新全球直播"
+                                        },
+                                        onFailure = { "同步失败：${it.message ?: "请检查网络"}" }
+                                    )
+                                    isSyncing = false
                                 }
-                                isBenchmarking = false
                             }
-                        }
-                        .darkroomChip(true)
-                        .padding(horizontal = 10.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(if (isBenchmarking) "测速中..." else "⚡ 全站测速", color = CineDeckColors.AccentGold, fontSize = 10.5.sp)
+                            .darkroomButton(selected = true)
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            if (isSyncing) "更新中..." else "↻ 更新并刷新源",
+                            color = CineDeckColors.DeepNight,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .height(28.dp)
+                            .tvFocusClickable(shape = RoundedCornerShape(5.dp), enabled = !isBenchmarking) {
+                                scope.launch {
+                                    isBenchmarking = true
+                                    statusText = "正在并发测速全部 ${sites.size} 个片源站..."
+                                    val tested = repo.benchmarkAllSites()
+                                    if (tested.isNotEmpty()) {
+                                        sites = tested
+                                        val okCount = tested.count { it.healthy }
+                                        val fastest = tested.firstOrNull { it.healthy }
+                                        statusText = "测速完成：$okCount/${tested.size} 可用 · 最快 ${fastest?.name ?: "-"} (${fastest?.pingMs ?: 0}ms)"
+                                    }
+                                    isBenchmarking = false
+                                }
+                            }
+                            .darkroomChip(true)
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(if (isBenchmarking) "测速中..." else "⚡ 全站测速", color = CineDeckColors.AccentGold, fontSize = 10.5.sp)
+                    }
                 }
             }
 

@@ -1,8 +1,8 @@
-name: Daily Auto Sync PrismCine Sources & Live IPTV
+name: Hourly Speed Sort & Live IPTV Sync
 
 on:
   schedule:
-    # 每天每小时整点自动拉取、清洗、真实验活全部上游源与直播源
+    # 每天每小时整点自动对全部 88 路片源（接口源 + 独立网页爬虫源）做 2 轮测速并按速度升序重排，同时刷新全球直播源
     - cron: "0 * * * *"
   workflow_dispatch:
 
@@ -18,44 +18,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Run PrismCine source verifier (with shrink-protection)
-        working-directory: rust-core
-        run: |
-          cargo run --release --bin cinedeck-sync -- ../sources/upstream.txt /tmp/cinedeck_new.json
-          python3 - <<'PY'
-          import json, urllib.parse
-          new_d = json.load(open('/tmp/cinedeck_new.json', encoding='utf-8'))
-          old_d = json.load(open('../sources/cinedeck.json', encoding='utf-8'))
-          if len(new_d.get('sites', [])) >= 45:
-              merged = new_d['sites']
-          else:
-              seen = set()
-              merged = []
-              for s in new_d.get('sites', []) + old_d.get('sites', []):
-                  h = urllib.parse.urlparse(s.get('api', '')).netloc.lower()
-                  if h and h not in seen:
-                      seen.add(h)
-                      merged.append(s)
-              merged = merged[:50]
-              print(f"Shrink guard active: new={len(new_d.get('sites', []))} -> merged={len(merged)}")
-          new_d['sites'] = merged
-          json.dump(new_d, open('../sources/cinedeck.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=2)
-          PY
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
       - name: Benchmark all sources (2-pass) and sort fastest first
-        run: python3 scripts/sort_sources_by_speed.py || true
-      - name: Sync bundled Android assets
-        run: cp sources/cinedeck.json android/app/src/main/assets/cinedeck.json
+        run: python3 scripts/sort_sources_by_speed.py
       - name: Sync live IPTV playlist (domestic + global verified)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 scripts/discover_iptv.py --fast || true
-      - name: Commit updated sources
+      - name: Commit hourly speed-sorted sources
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add sources/cinedeck.json sources/live.m3u sources/live_global.m3u android/app/src/main/assets/cinedeck.json
-          git diff --cached --quiet || git commit -m "chore: hourly auto sync verified PrismCine VOD & global IPTV"
+          git diff --cached --quiet || git commit -m "chore: hourly 2-pass speed sort (88 VOD sources) & global IPTV sync"
           git push
       - name: Purge jsDelivr CDN cache for instant App refresh
         run: |

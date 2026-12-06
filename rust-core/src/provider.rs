@@ -184,6 +184,9 @@ fn build_client() -> Result<&'static reqwest::Client, CoreError> {
 }
 
 pub async fn fetch_categories(site: &SourceSite) -> Result<Vec<CategoryItem>, CoreError> {
+    if crate::web_crawler::is_web_rule(&site.api_url) {
+        return crate::web_crawler::fetch_categories(site).await;
+    }
     let client = build_client()?;
     let base = clean_api_base(&site.api_url);
     let sep = if base.contains('?') { '&' } else { '?' };
@@ -219,6 +222,9 @@ pub async fn fetch_latest(
     category_id: Option<&str>,
     page: u32,
 ) -> Result<Vec<MovieSummary>, CoreError> {
+    if crate::web_crawler::is_web_rule(&site.api_url) {
+        return crate::web_crawler::fetch_latest(site, category_id, page).await;
+    }
     let client = build_client()?;
     let base = clean_api_base(&site.api_url);
     let sep = if base.contains('?') { '&' } else { '?' };
@@ -265,6 +271,9 @@ pub async fn fetch_latest(
 }
 
 pub async fn search_site(site: &SourceSite, keyword: &str) -> Result<Vec<MovieSummary>, CoreError> {
+    if crate::web_crawler::is_web_rule(&site.api_url) {
+        return crate::web_crawler::search_site(site, keyword).await;
+    }
     let client = build_client()?;
     let base = clean_api_base(&site.api_url);
     let sep = if base.contains('?') { '&' } else { '?' };
@@ -308,6 +317,9 @@ pub async fn search_site(site: &SourceSite, keyword: &str) -> Result<Vec<MovieSu
 }
 
 pub async fn fetch_detail(site: &SourceSite, movie_id: &str) -> Result<MovieDetail, CoreError> {
+    if crate::web_crawler::is_web_rule(&site.api_url) {
+        return crate::web_crawler::fetch_detail(site, movie_id).await;
+    }
     let client = build_client()?;
     let base = clean_api_base(&site.api_url);
     let sep = if base.contains('?') { '&' } else { '?' };

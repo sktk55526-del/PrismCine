@@ -124,14 +124,25 @@ pub fn strip_json_comments(input: &str) -> String {
 
 fn parse_site_value(val: &serde_json::Value, idx: usize) -> Option<SourceSite> {
     let obj = val.as_object()?;
-    let api = obj
+    let mut api = obj
         .get("api")
         .or_else(|| obj.get("api_url"))
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .trim()
         .to_string();
-    if !api.starts_with("http://") && !api.starts_with("https://") {
+
+    // Support Rust native web crawler rule sites (`"rule": { ... }` or `api: "webrule://..."`)
+    if let Some(rule_val) = obj.get("rule") {
+        if rule_val.is_object() {
+            if let Ok(compact) = serde_json::to_string(rule_val) {
+                api = format!("{}{}", crate::web_crawler::WEBRULE_PREFIX, compact);
+            }
+        }
+    }
+
+    let is_web_rule = crate::web_crawler::is_web_rule(&api);
+    if !is_web_rule && !api.starts_with("http://") && !api.starts_with("https://") {
         return None;
     }
     let site_type = obj.get("type").and_then(|v| {
@@ -139,11 +150,11 @@ fn parse_site_value(val: &serde_json::Value, idx: usize) -> Option<SourceSite> {
             .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
     });
     // Skip XML-only (type=0) or /at/xml endpoints
-    if matches!(site_type, Some(0)) || api.contains("/at/xml") {
+    if !is_web_rule && (matches!(site_type, Some(0)) || api.contains("/at/xml")) {
         return None;
     }
     // Skip type=3 spider/js/jar entries unless api is clearly a direct VOD endpoint
-    if matches!(site_type, Some(3)) && !api.contains("provide/vod") {
+    if !is_web_rule && matches!(site_type, Some(3)) && !api.contains("provide/vod") {
         return None;
     }
 

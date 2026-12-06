@@ -206,12 +206,15 @@ fun ExoPlayerScreen(
     val seekFocusRequester = remember { FocusRequester() }
     val cleanScreenFocusRequester = remember { FocusRequester() }
 
-    val exoPlayer = remember {
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(8_000)
-            .setReadTimeoutMs(15_000)
-            .setUserAgent("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36")
+        val httpFactory = remember {
+            DefaultHttpDataSource.Factory()
+                .setAllowCrossProtocolRedirects(true)
+                .setConnectTimeoutMs(8_000)
+                .setReadTimeoutMs(15_000)
+                .setUserAgent("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36")
+        }
+
+        val exoPlayer = remember {
 
         // 直播需要更大的起播与重缓冲安全垫（2s / 4s），避免紧贴直播边缘反复卡顿转圈
         val minBuf = if (isLive) 15_000 else (deviceProfile?.minBufferMs ?: 15_000)
@@ -250,10 +253,25 @@ fun ExoPlayerScreen(
         ?: currentLine?.episodes?.getOrNull((currentEpIdx - 1).coerceAtLeast(0))
         ?: currentLine?.episodes?.firstOrNull()
     val rawStreamUrl = currentEpisode?.streamUrl?.trim().orEmpty()
-    val streamUrl = remember(rawStreamUrl, adFilterEnabled, isLive) {
-        if (rawStreamUrl.isEmpty()) ""
-        else if (isLive) rawStreamUrl
-        else LocalAdFilterProxy.wrapIfEnabled(rawStreamUrl, adFilterEnabled)
+    val parsedStreamParts = remember(rawStreamUrl) {
+        val parts = rawStreamUrl.split("|")
+        val cleanUrl = parts.firstOrNull()?.trim().orEmpty()
+        val hdrs = mutableMapOf<String, String>()
+        parts.drop(1).forEach { seg ->
+            val idx = seg.indexOf('=')
+            if (idx > 0) {
+                val k = seg.substring(0, idx).trim()
+                val v = seg.substring(idx + 1).trim()
+                if (k.isNotEmpty() && v.isNotEmpty()) hdrs[k] = v
+            }
+        }
+        cleanUrl to hdrs
+    }
+    val streamUrl = remember(parsedStreamParts.first, adFilterEnabled, isLive) {
+        val clean = parsedStreamParts.first
+        if (clean.isEmpty()) ""
+        else if (isLive || parsedStreamParts.second.isNotEmpty()) clean
+        else LocalAdFilterProxy.wrapIfEnabled(clean, adFilterEnabled)
     }
 
     fun commitSeek(fraction: Float) {
@@ -301,6 +319,7 @@ fun ExoPlayerScreen(
             return@LaunchedEffect
         }
         isBuffering = true
+        httpFactory.setDefaultRequestProperties(parsedStreamParts.second)
         val builder = MediaItem.Builder().setUri(Uri.parse(streamUrl))
         if (streamUrl.contains(".m3u8", ignoreCase = true) || streamUrl.contains("/m3u8?", ignoreCase = true)) {
             builder.setMimeType(MimeTypes.APPLICATION_M3U8)

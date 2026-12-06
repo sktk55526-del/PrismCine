@@ -254,7 +254,7 @@ def main() -> int:
     # 1. 加载现有已验证片源池（保底基线）
     existing_sites = []
     if SOURCES_JSON.exists():
-        existing_sites = json.loads(SOURCES_JSON.read_text(encoding="utf-8")).get("sites", [])
+        existing_sites = json.loads(SOURCES_JSON.read_text(encoding="utf-8-sig")).get("sites", [])
     print(f"[Baseline] Existing verified sites: {len(existing_sites)}")
 
     # 2. 搜集所有上游订阅 URL（静态 upstream.txt + 全网公开源 + GitHub 近半年活跃仓）
@@ -329,18 +329,27 @@ def main() -> int:
 
     final_sites: list[dict] = []
     seen_hosts: set[str] = set()
-    for v in verified[:50]:
+    for v in verified[:80]:
         h = v["_host"]
         if h not in seen_hosts:
             seen_hosts.add(h)
             final_sites.append({k: val for k, val in v.items() if not k.startswith("_")})
 
-    if len(final_sites) < 30:
+    if len(final_sites) < 35:
         for s in existing_sites:
             h = urllib.parse.urlparse(s.get("api", "")).netloc.lower()
             if h and h not in seen_hosts:
                 seen_hosts.add(h)
                 final_sites.append(s)
+
+    # 保留已验证的 Rust 网页爬虫规则（type == 2）
+    web_rules_path = ROOT / "sources" / "web_rules.json"
+    if web_rules_path.exists():
+        try:
+            web_sites = json.loads(web_rules_path.read_text(encoding="utf-8-sig")).get("sites", [])
+            final_sites.extend(web_sites)
+        except Exception:
+            pass
 
     print(f"[Final Pool] Total sites ready: {len(final_sites)}")
     if dry_run:

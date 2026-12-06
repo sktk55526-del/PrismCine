@@ -49,7 +49,9 @@ pub async fn probe_sites(sites: Vec<SourceSite>) -> Vec<SourceSite> {
     for mut site in sites {
         let c = client.clone();
         set.spawn(async move {
-            let (ok, ms) = probe_url(&c, &site.api_url, false).await;
+            let target = crate::web_crawler::probe_target(&site.api_url)
+                .unwrap_or_else(|| site.api_url.clone());
+            let (ok, ms) = probe_url(&c, &target, false).await;
             site.healthy = ok;
             site.latency_ms = ms;
             site

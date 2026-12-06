@@ -25,6 +25,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 scripts/discover_sources.py
+      - name: Discover & verify independent HTML web crawler rules
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/discover_web_rules.py || true
       - name: Discover & verify global + domestic live IPTV channels
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -33,7 +37,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add sources/cinedeck.json sources/discovered_upstreams.txt sources/live.m3u sources/live_global.m3u android/app/src/main/assets/cinedeck.json
+          git add sources/cinedeck.json sources/web_rules.json sources/discovered_upstreams.txt sources/live.m3u sources/live_global.m3u android/app/src/main/assets/cinedeck.json
           git diff --cached --quiet || git commit -m "chore: daily discover recent 6-month VOD & global live IPTV sources"
           git push
       - name: Purge jsDelivr CDN cache

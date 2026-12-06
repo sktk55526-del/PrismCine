@@ -4,6 +4,7 @@ pub mod models;
 pub mod prober;
 pub mod provider;
 pub mod storage;
+pub mod web_crawler;
 
 use crate::models::{
     AppConfig, CategoryItem, CoreError, MovieDetail, MovieSummary, SourceSite, WatchHistoryItem,

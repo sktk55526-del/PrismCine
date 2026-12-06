@@ -158,10 +158,25 @@ fun IjkPlayerScreen(
         ?: currentLine?.episodes?.getOrNull((currentEpIdx - 1).coerceAtLeast(0))
         ?: currentLine?.episodes?.firstOrNull()
     val rawStreamUrl = currentEpisode?.streamUrl?.trim().orEmpty()
-    val streamUrl = remember(rawStreamUrl, adFilterEnabled, isLive) {
-        if (rawStreamUrl.isEmpty()) ""
-        else if (isLive) rawStreamUrl
-        else LocalAdFilterProxy.wrapIfEnabled(rawStreamUrl, adFilterEnabled)
+    val parsedStreamParts = remember(rawStreamUrl) {
+        val parts = rawStreamUrl.split("|")
+        val cleanUrl = parts.firstOrNull()?.trim().orEmpty()
+        val hdrs = mutableMapOf<String, String>()
+        parts.drop(1).forEach { seg ->
+            val idx = seg.indexOf('=')
+            if (idx > 0) {
+                val k = seg.substring(0, idx).trim()
+                val v = seg.substring(idx + 1).trim()
+                if (k.isNotEmpty() && v.isNotEmpty()) hdrs[k] = v
+            }
+        }
+        cleanUrl to hdrs
+    }
+    val streamUrl = remember(parsedStreamParts.first, adFilterEnabled, isLive) {
+        val clean = parsedStreamParts.first
+        if (clean.isEmpty()) ""
+        else if (isLive || parsedStreamParts.second.isNotEmpty()) clean
+        else LocalAdFilterProxy.wrapIfEnabled(clean, adFilterEnabled)
     }
 
     fun releasePlayer() {
@@ -197,6 +212,10 @@ fun IjkPlayerScreen(
             setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "probesize", if (isLive) 1_048_576L else 409_600L)
             setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "analyzeduration", if (isLive) 1_500_000L else 600_000L)
             setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "user_agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36")
+            if (parsedStreamParts.second.isNotEmpty()) {
+                val hdrStr = parsedStreamParts.second.entries.joinToString("\r\n") { "${it.key}: ${it.value}" } + "\r\n"
+                setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "headers", hdrStr)
+            }
             setAudioStreamType(AudioManager.STREAM_MUSIC)
             setDisplay(holder)
             setOnPreparedListener { mp ->

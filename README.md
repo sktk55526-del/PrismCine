@@ -45,7 +45,7 @@
 
 | 手机端首页 | 手机端片库 |
 | :---: | :---: |
-| <img src="docs/screenshots/phone-home.png" width="280" alt="手机端首页" /> | <img src="docs/screenshots/phone-library.png" width="280" alt="手机端片库" /> |
+| <img src="docs/screenshots/phone-home.png" width="280" alt="手机端首页" /> | <img src="docs/screenshots/phone-library-v2.png" width="280" alt="手机端片库" /> |
 
 ---
 

@@ -99,7 +99,7 @@ class CineDeckRepository(private val appContext: Context) {
         private set
     var iptvM3uUrl: String = prefs.getString("iptv_m3u_url", "") ?: ""
     var updateFeedUrl: String = (prefs.getString("update_feed_url", "") ?: "").ifBlank { BuildConfig.DEFAULT_UPDATE_URL }
-    var activeSiteKey: String? = null
+    var activeSiteKey: String? = prefs.getString("active_site_key", null)?.takeIf { it.isNotBlank() }
         private set
     var lanPushPort: Int? = null
         private set
@@ -584,7 +584,7 @@ class CineDeckRepository(private val appContext: Context) {
 
     fun getConfiguredSites(): List<UiSiteStatus> {
         val eng = engine ?: return emptyList()
-        return runCatching {
+        val list = runCatching {
             eng.getConfig().sites.map { s ->
                 UiSiteStatus(
                     key = s.key,
@@ -594,10 +594,17 @@ class CineDeckRepository(private val appContext: Context) {
                 )
             }
         }.getOrDefault(emptyList())
+        if (list.isNotEmpty() && activeSiteKey != null && list.none { it.key == activeSiteKey }) {
+            activeSiteKey = null
+            prefs.edit().remove("active_site_key").apply()
+        }
+        return list
     }
 
     fun selectActiveSite(siteKey: String?) {
-        activeSiteKey = siteKey
+        val cleaned = siteKey?.trim()?.takeIf { it.isNotEmpty() }
+        activeSiteKey = cleaned
+        prefs.edit().putString("active_site_key", cleaned ?: "").apply()
         pageCache.clear()
         cachedCategories = null
     }
@@ -831,17 +838,29 @@ class CineDeckRepository(private val appContext: Context) {
         if (!force && now - lastSync < 1L * 3600L * 1000L) {
             return@withContext Result.success(getConfiguredSites().size)
         }
-        val mirrors = listOf(
-            "https://cdn.jsdelivr.net/gh/sktk55526-del/PrismCine@main/sources/cinedeck.json",
-            "https://gh-proxy.com/https://raw.githubusercontent.com/sktk55526-del/PrismCine/main/sources/cinedeck.json",
-            "https://raw.githubusercontent.com/sktk55526-del/PrismCine/main/sources/cinedeck.json"
-        )
+        val bust = if (force) "?t=${now / 1000L}" else ""
+        val mirrors = if (force) {
+            listOf(
+                "https://gh-proxy.com/https://raw.githubusercontent.com/sktk55526-del/PrismCine/main/sources/cinedeck.json$bust",
+                "https://raw.githubusercontent.com/sktk55526-del/PrismCine/main/sources/cinedeck.json$bust",
+                "https://cdn.jsdelivr.net/gh/sktk55526-del/PrismCine@main/sources/cinedeck.json$bust"
+            )
+        } else {
+            listOf(
+                "https://cdn.jsdelivr.net/gh/sktk55526-del/PrismCine@main/sources/cinedeck.json",
+                "https://gh-proxy.com/https://raw.githubusercontent.com/sktk55526-del/PrismCine/main/sources/cinedeck.json",
+                "https://raw.githubusercontent.com/sktk55526-del/PrismCine/main/sources/cinedeck.json"
+            )
+        }
         val localCount = getConfiguredSites().size
+        var bestRaw = ""
+        var bestCount = 0
         for (url in mirrors) {
             val raw = runCatching {
                 val req = Request.Builder()
                     .url(url)
                     .header("User-Agent", "PrismCine/1.0")
+                    .header("Cache-Control", "no-cache")
                     .build()
                 doubanClient.newCall(req).execute().use { resp ->
                     if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
@@ -849,22 +868,31 @@ class CineDeckRepository(private val appContext: Context) {
             }.getOrDefault("")
             if (raw.contains("\"sites\"") && raw.contains("\"api\"")) {
                 val remoteCount = Regex("\"api\"\\s*:\\s*\"http").findAll(raw).count()
-                // 静默同步时，不把新装 APK 的更多本地内置源降级回更少的旧云端源
-                if (!force && remoteCount < localCount) {
-                    continue
+                if (remoteCount > bestCount) {
+                    bestCount = remoteCount
+                    bestRaw = raw
                 }
-                val count = runCatching {
-                    eng.importSubscriptionJson(raw).count { it.healthy }
-                }.getOrDefault(0)
-                if (count > 0) {
-                    prefs.edit().putLong("last_cloud_source_sync_ms", now).apply()
-                    pageCache.clear()
-                    detailCache.clear()
-                    crossSiteLinesCache.clear()
-                    cachedCategories = null
-                    return@withContext Result.success(count)
+                // 拿到不低于本地数量（且 >= 35）的新鲜源，直接采纳，无需再等慢镜像
+                if (remoteCount >= localCount && remoteCount >= 35) {
+                    break
                 }
             }
+        }
+        if (bestRaw.isNotEmpty() && (bestCount >= localCount || bestCount >= 35)) {
+            val count = runCatching {
+                eng.importSubscriptionJson(bestRaw).count { it.healthy }
+            }.getOrDefault(0)
+            if (count > 0) {
+                prefs.edit().putLong("last_cloud_source_sync_ms", now).apply()
+                pageCache.clear()
+                detailCache.clear()
+                crossSiteLinesCache.clear()
+                cachedCategories = null
+                return@withContext Result.success(count)
+            }
+        }
+        if (localCount > 0) {
+            return@withContext Result.success(localCount)
         }
         Result.failure(IllegalStateException("云端片源同步暂不可用，继续使用本地内置片源"))
     }

@@ -161,6 +161,9 @@ def probe_stream(ch: dict) -> dict | None:
             if b"<html" in low or b"<!doctype" in low:
                 return None
             ms = int((time.time() - t0) * 1000)
+            # 过滤首包响应超过 3.2 秒的慢卡顿流，只保留流畅直播源
+            if ms > 3200:
+                return None
             out = dict(ch)
             out["_ms"] = ms
             return out

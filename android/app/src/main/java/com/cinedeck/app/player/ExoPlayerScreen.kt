@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -53,9 +54,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -63,8 +66,10 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.cinedeck.app.bridge.DeviceAdaptationProfile
@@ -141,6 +146,7 @@ fun ExoPlayerScreen(
     onSaveSeriesSkipOutro: (Long) -> Unit = {},
     onSaveProgress: (Int, Long, Long) -> Unit = { _, _, _ -> },
     onLoadCrossSiteLines: (suspend () -> List<UiPlayLine>)? = null,
+    onFallbackToIjk: ((String) -> Unit)? = null,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -204,22 +210,35 @@ fun ExoPlayerScreen(
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(8_000)
-            .setReadTimeoutMs(12_000)
+            .setReadTimeoutMs(15_000)
             .setUserAgent("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36")
 
+        // 直播需要更大的起播与重缓冲安全垫（2s / 4s），避免紧贴直播边缘反复卡顿转圈
+        val minBuf = if (isLive) 15_000 else (deviceProfile?.minBufferMs ?: 15_000)
+        val maxBuf = if (isLive) 35_000 else (deviceProfile?.maxBufferMs ?: 45_000)
+        val startBuf = if (isLive) 2_000 else (deviceProfile?.playbackStartMs ?: 500)
+        val rebufMs = if (isLive) 4_000 else (deviceProfile?.rebufferMs ?: 1_000)
+
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                deviceProfile?.minBufferMs ?: 15_000,
-                deviceProfile?.maxBufferMs ?: 45_000,
-                deviceProfile?.playbackStartMs ?: 500,
-                deviceProfile?.rebufferMs ?: 1_000
-            )
+            .setBufferDurationsMs(minBuf, maxBuf, startBuf, rebufMs)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
-        ExoPlayer.Builder(context)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+        val renderersFactory = DefaultRenderersFactory(context)
+            .setEnableDecoderFallback(true)
+
+        val mediaSourceFactory = DefaultMediaSourceFactory(httpFactory)
+            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(if (isLive) 4 else 3))
+
+        val audioAttrs = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+
+        ExoPlayer.Builder(context, renderersFactory)
+            .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
+            .setAudioAttributes(audioAttrs, true)
             .build()
             .apply {
                 playWhenReady = true
@@ -285,6 +304,16 @@ fun ExoPlayerScreen(
         val builder = MediaItem.Builder().setUri(Uri.parse(streamUrl))
         if (streamUrl.contains(".m3u8", ignoreCase = true) || streamUrl.contains("/m3u8?", ignoreCase = true)) {
             builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+        }
+        if (isLive) {
+            builder.setLiveConfiguration(
+                MediaItem.LiveConfiguration.Builder()
+                    .setTargetOffsetMs(4_000)
+                    .setMinOffsetMs(2_000)
+                    .setMaxOffsetMs(15_000)
+                    .setMaxPlaybackSpeed(1.02f)
+                    .build()
+            )
         }
         val sub = activeSubtitleUrl?.trim()
         if (!sub.isNullOrEmpty()) {
@@ -442,14 +471,40 @@ fun ExoPlayerScreen(
         }
     }
 
+    var audioFallbackTriggered by remember(streamUrl) { mutableStateOf(false) }
+
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
-            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            override fun onPlayerError(error: PlaybackException) {
+                // 直播流落后于直播窗口时自动跳回最新直播点续播，不报错卡死
+                if (isLive && error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                    exoPlayer.seekToDefaultPosition()
+                    exoPlayer.prepare()
+                    toastMessage = "直播流波动，已自动重新对齐最新画面"
+                    return
+                }
+                // 直播或特殊封装解码失败时自动无缝切换 IJK(FFmpeg) 兜底
+                if (isLive && !audioFallbackTriggered && onFallbackToIjk != null) {
+                    audioFallbackTriggered = true
+                    onFallbackToIjk("当前频道采用特殊编码，已自动切换 FFmpeg 软解")
+                    return
+                }
                 isBuffering = false
                 toastMessage = "播放失败（${error.errorCodeName}），建议点击「切换线路」换源"
             }
             override fun onTracksChanged(tracks: Tracks) {
                 audioTracks = extractExoAudioTracks(tracks)
+                // 检测广电直播常见的 MP2 / AC-3 / E-AC-3 / DTS 等系统不支持硬解的无声音轨，自动切 FFmpeg 软解发声
+                if (!audioFallbackTriggered && onFallbackToIjk != null) {
+                    val audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+                    val hasAnySupportedAudio = audioGroups.any { g ->
+                        (0 until g.length).any { idx -> g.isTrackSupported(idx) }
+                    }
+                    if (audioGroups.isNotEmpty() && !hasAnySupportedAudio) {
+                        audioFallbackTriggered = true
+                        onFallbackToIjk("检测到杜比/MP2音轨，已自动切换 FFmpeg 软解发声")
+                    }
+                }
             }
         }
         exoPlayer.addListener(listener)
@@ -1059,7 +1114,18 @@ fun ExoPlayerScreen(
                             .padding(horizontal = 16.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(if (isPaused) "▶ 播放" else "⏸ 暂停", color = CineDeckColors.TextPrimary, fontSize = 12.sp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isPaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
+                                contentDescription = if (isPaused) "播放" else "暂停",
+                                tint = CineDeckColors.AccentGold,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(if (isPaused) "播放" else "暂停", color = CineDeckColors.TextPrimary, fontSize = 12.sp)
+                        }
                     }
                     if (epList.size > 1) {
                         Box(
@@ -1071,7 +1137,20 @@ fun ExoPlayerScreen(
                                 .border(1.dp, CineDeckColors.HairlineBorder, pillShape)
                                 .padding(horizontal = 14.dp),
                             contentAlignment = Alignment.Center
-                        ) { Text(if (isLive) "⏭ 下一台" else "⏭ 下一集", color = CineDeckColors.TextPrimary, fontSize = 12.sp) }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.SkipNext,
+                                    contentDescription = if (isLive) "下一台" else "下一集",
+                                    tint = CineDeckColors.AccentGold,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(if (isLive) "下一台" else "下一集", color = CineDeckColors.TextPrimary, fontSize = 12.sp)
+                            }
+                        }
                     }
                     if (!isLive) {
                         Box(

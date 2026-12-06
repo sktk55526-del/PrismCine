@@ -66,6 +66,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             var playingMovie by remember { mutableStateOf<Pair<UiMovie, Int>?>(null) }
+            var forceIjkForSession by remember(playingMovie) { mutableStateOf(false) }
             var activeLines by remember { mutableStateOf<List<UiPlayLine>>(emptyList()) }
             var showSplash by remember { mutableStateOf(true) }
             var homeDataReady by remember { mutableStateOf(false) }
@@ -116,7 +117,7 @@ class MainActivity : ComponentActivity() {
                     val crossLoader: (suspend () -> List<UiPlayLine>)? = if (isLive) null else {
                         { repo.loadCrossSiteLines(playing.first, activeLines) }
                     }
-                    if (repo.useExoPlayer) {
+                    if (repo.useExoPlayer && !forceIjkForSession) {
                         ExoPlayerScreen(
                             movie = playing.first,
                             episodeIndex = playing.second,
@@ -134,6 +135,7 @@ class MainActivity : ComponentActivity() {
                                 repo.saveWatchProgress(playing.first, ep, pos, dur)
                             },
                             onLoadCrossSiteLines = crossLoader,
+                            onFallbackToIjk = { forceIjkForSession = true },
                             onBack = { playingMovie = null }
                         )
                     } else {

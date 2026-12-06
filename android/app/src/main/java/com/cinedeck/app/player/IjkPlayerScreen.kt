@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -183,13 +184,20 @@ fun IjkPlayerScreen(
             setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-auto-rotate", 1L)
             setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-handle-resolution-change", 1L)
             setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "opensles", 0L)
-            setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "framedrop", 1L)
+            setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "soundtouch", 1L)
+            setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "framedrop", 2L)
             setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "start-on-prepared", 1L)
             setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "enable-accurate-seek", 0L)
+            setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "packet-buffering", 1L)
+            setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "max-buffer-size", 15L * 1024L * 1024L)
             setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "reconnect", 1L)
-            setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "probesize", 200_000L)
-            setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "analyzeduration", 300_000L)
+            setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "reconnect_streamed", 1L)
+            setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "reconnect_delay_max", 3L)
+            // 广电直播 MPEG-TS 流需要足够探测窗口才能完整识别 MP2 / AC-3 / E-AC-3 音轨
+            setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "probesize", if (isLive) 1_048_576L else 409_600L)
+            setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "analyzeduration", if (isLive) 1_500_000L else 600_000L)
             setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "user_agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36")
+            setAudioStreamType(AudioManager.STREAM_MUSIC)
             setDisplay(holder)
             setOnPreparedListener { mp ->
                 isPrepared = true
@@ -851,7 +859,20 @@ fun IjkPlayerScreen(
                             .clip(pillShape).background(Color(0xCC241F1B)).border(1.dp, CineDeckColors.HairlineBorder, pillShape)
                             .padding(horizontal = 16.dp),
                         contentAlignment = Alignment.Center
-                    ) { Text(if (isPaused) "▶ 播放" else "⏸ 暂停", color = CineDeckColors.TextPrimary, fontSize = 12.sp) }
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isPaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
+                                contentDescription = if (isPaused) "播放" else "暂停",
+                                tint = CineDeckColors.AccentGold,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(if (isPaused) "播放" else "暂停", color = CineDeckColors.TextPrimary, fontSize = 12.sp)
+                        }
+                    }
                     if (epList.size > 1) {
                         Box(
                             modifier = Modifier
@@ -859,7 +880,20 @@ fun IjkPlayerScreen(
                                 .clip(pillShape).background(Color(0xCC241F1B)).border(1.dp, CineDeckColors.HairlineBorder, pillShape)
                                 .padding(horizontal = 14.dp),
                             contentAlignment = Alignment.Center
-                        ) { Text(if (isLive) "⏭ 下一台" else "⏭ 下一集", color = CineDeckColors.TextPrimary, fontSize = 12.sp) }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.SkipNext,
+                                    contentDescription = if (isLive) "下一台" else "下一集",
+                                    tint = CineDeckColors.AccentGold,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(if (isLive) "下一台" else "下一集", color = CineDeckColors.TextPrimary, fontSize = 12.sp)
+                            }
+                        }
                     }
                     if (!isLive) {
                         Box(

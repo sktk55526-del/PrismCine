@@ -27,7 +27,7 @@ jobs:
           import json, urllib.parse
           new_d = json.load(open('/tmp/cinedeck_new.json', encoding='utf-8'))
           old_d = json.load(open('../sources/cinedeck.json', encoding='utf-8'))
-          if len(new_d.get('sites', [])) >= 25:
+          if len(new_d.get('sites', [])) >= 45:
               merged = new_d['sites']
           else:
               seen = set()
@@ -37,6 +37,7 @@ jobs:
                   if h and h not in seen:
                       seen.add(h)
                       merged.append(s)
+              merged = merged[:50]
               print(f"Shrink guard active: new={len(new_d.get('sites', []))} -> merged={len(merged)}")
           new_d['sites'] = merged
           json.dump(new_d, open('../sources/cinedeck.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=2)

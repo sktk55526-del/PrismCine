@@ -11,7 +11,7 @@
 [![Tech Stack](https://img.shields.io/badge/Core-Kotlin%20Compose%20%2B%20Rust%20UniFFI-D93829?style=flat-square)](https://github.com/sktk55526-del/PrismCine)
 [![Hourly Sync](https://img.shields.io/github/actions/workflow/status/sktk55526-del/PrismCine/sync-sources.yml?label=Hourly%20Source%20Sync&style=flat-square)](https://github.com/sktk55526-del/PrismCine/actions)
 
-[立即下载 v1.0.14](https://github.com/sktk55526-del/PrismCine/releases/latest) · [国内高速直链](https://ghfast.top/https://github.com/sktk55526-del/PrismCine/releases/download/v1.0.14/PrismCine-v1.0.14-release.apk) · [界面预览](#-软件截图) · [本地编译](#-从源码构建)
+[立即下载 v1.0.15](https://github.com/sktk55526-del/PrismCine/releases/latest) · [国内高速直链](https://ghfast.top/https://github.com/sktk55526-del/PrismCine/releases/download/v1.0.15/PrismCine-v1.0.15-release.apk) · [界面预览](#-软件截图) · [本地编译](#-从源码构建)
 
 </div>
 
@@ -77,8 +77,8 @@
 | 下载通道 | 链接 |
 | :--- | :--- |
 | **GitHub Releases（官方）** | https://github.com/sktk55526-del/PrismCine/releases/latest |
-| **国内高速镜像 1（ghfast）** | https://ghfast.top/https://github.com/sktk55526-del/PrismCine/releases/download/v1.0.14/PrismCine-v1.0.14-release.apk |
-| **国内高速镜像 2（gh-proxy）** | https://gh-proxy.com/https://github.com/sktk55526-del/PrismCine/releases/download/v1.0.14/PrismCine-v1.0.14-release.apk |
+| **国内高速镜像 1（ghfast）** | https://ghfast.top/https://github.com/sktk55526-del/PrismCine/releases/download/v1.0.15/PrismCine-v1.0.15-release.apk |
+| **国内高速镜像 2（gh-proxy）** | https://gh-proxy.com/https://github.com/sktk55526-del/PrismCine/releases/download/v1.0.15/PrismCine-v1.0.15-release.apk |
 
 > **升级提示**：已安装旧版 PrismCine 的用户，直接在 App 内进入 **设置 → 检查更新** 即可一键在线 OTA 升级。
 

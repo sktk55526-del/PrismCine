@@ -125,6 +125,30 @@ TEMPLATE_PRESETS = [
         "episode_group_selector": ".content_playlist",
         "episode_link_selector": "a[href]",
     },
+    {
+        "name": "vfed",
+        "marker": "fed-list-item",
+        "item_selector": ".fed-list-item",
+        "title_selector": ".fed-list-title, a[title]",
+        "poster_selector": "a.fed-list-pics, img",
+        "link_selector": "a[href]",
+        "remarks_selector": ".fed-list-remarks",
+        "detail_desc_selector": ".fed-part-esan",
+        "episode_group_selector": ".fed-play-item ul.fed-part-rows",
+        "episode_link_selector": "a[href]",
+    },
+    {
+        "name": "ec_maccms",
+        "marker": "video_item",
+        "item_selector": ".video_item, .movie-item, .film-item, .vod-item",
+        "title_selector": ".title a, .name a, a[title], h3 a",
+        "poster_selector": "img",
+        "link_selector": "a[href]",
+        "remarks_selector": ".remarks, .note, .tag",
+        "detail_desc_selector": ".desc, .content, .synopsis",
+        "episode_group_selector": ".play-list, .playlist, .episode-list",
+        "episode_link_selector": "a[href]",
+    },
 ]
 
 # 已知的 GitHub 规则源 & 全网导航入口
@@ -145,7 +169,10 @@ WEB_NAV_SEEDS = [
     "https://www.ailongmiao.com/web/tv/",
     "https://www.bgrdh.com/",
     "https://www.10100.com/",
-    "https://tvbox.cainisi.cf/",
+    "https://www.jspoo.com/",
+    "https://yinghezhinan.com/",
+    "https://acgbox.link/",
+    "https://raw.githubusercontent.com/laoma528/awesome-zhuiju-free/main/README.md",
 ]
 
 # 常见公开高口碑独立影视/动漫站候选（会全部经过真实验活，不通或有盾自动跳过）
@@ -158,18 +185,27 @@ CURATED_WEB_CANDIDATES = [
     ("茶杯狐", "https://www.cupfox.app"),
     ("修罗影视", "https://www.xlys01.com"),
     ("麦田影院", "https://www.mtyy1.com"),
-    ("AGE动漫", "https://www.agedm.org"),
-    ("次元城动漫", "https://www.cycanime.com"),
+    ("AGE动漫", "https://www.agedm.io"),
+    ("AGE备用", "https://www.age211.com"),
+    ("次元城动漫", "https://www.cycity.pro"),
     ("樱花动漫", "https://www.yhdmp.net"),
     ("人人影视", "https://www.rrsp.org"),
     ("555电影", "https://www.555dy.com"),
     ("剧荒TV", "https://www.juhuang.tv"),
     ("欧乐影院", "https://www.olevod.com"),
+    ("CN影院", "https://cnys.tv"),
+    ("HDmoli", "https://www.hdmoli.pro"),
     ("毒舌电影", "https://www.dushe1.app"),
     ("可可影视", "https://www.keke1.app"),
     ("奈飞工厂", "https://www.netflixgc.com"),
     ("4K影视", "https://www.4kvm.org"),
     ("在线之家", "https://www.zxzjhd.com"),
+    ("皮皮影院", "https://www.xzweiheng.com"),
+    ("南瓜影视", "https://www.nanguays.net"),
+    ("飞快TV", "https://www.feikuai.tv"),
+    ("番茄酱影视", "https://fanqe.cc"),
+    ("JSARD影视", "https://www.jsard.com"),
+    ("新视觉影院", "https://www.sypfjy.com"),
 ]
 
 
@@ -229,7 +265,7 @@ def extract_domains_from_github_and_web() -> list[tuple[str, str]]:
                         break
         except Exception:
             pass
-    for kw in ("drpy_js", "XBPQ tvbox", "XYQHiker", "uzVideo vod"):
+    for kw in ("drpy_js", "XBPQ tvbox", "XYQHiker", "uzVideo vod", "awesome-zhuiju", "免费影视 导航"):
         try:
             q = urllib.parse.quote(f"{kw} pushed:>={cutoff}")
             data = json.loads(http_get(f"https://api.github.com/search/repositories?q={q}&sort=updated&per_page=8", timeout=8, github_api=True))
@@ -448,7 +484,7 @@ def main() -> int:
 
     clean_rules = []
     seen_root_hosts = set()
-    # 先保留之前已验证且本次未重复的规则（如果是新跑出来的优先放前面）
+    # 先保留本次全网实测通过的新规则，再合并旧 web_rules.json 里未重复的已验规则（防波动丢站）
     for v in verified:
         h = urllib.parse.urlparse(v["rule"]["base_url"]).netloc.lower().removeprefix("www.")
         if h in seen_root_hosts:
@@ -457,6 +493,16 @@ def main() -> int:
         clean_rules.append({k: val for k, val in v.items() if not k.startswith("_")})
         if len(clean_rules) >= 40:
             break
+    if WEB_RULES_JSON.exists():
+        try:
+            old_rules = json.loads(WEB_RULES_JSON.read_text(encoding="utf-8-sig")).get("sites", [])
+            for s in old_rules:
+                h = urllib.parse.urlparse(s.get("rule", {}).get("base_url", "")).netloc.lower().removeprefix("www.")
+                if h and h not in seen_root_hosts and len(clean_rules) < 40:
+                    seen_root_hosts.add(h)
+                    clean_rules.append(s)
+        except Exception:
+            pass
     WEB_RULES_JSON.write_text(
         json.dumps({"sites": clean_rules}, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",

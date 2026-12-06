@@ -46,12 +46,21 @@ object IptvRepository {
     val builtInPresets: List<IptvSourcePreset> = listOf(
         IptvSourcePreset(
             id = "ipv4_fast",
-            label = "央视卫视 IPv4 极速源",
+            label = "央视卫视+全球精选",
             urls = listOf(
-                "https://live.zbds.top/tv/iptv4.m3u",
                 "https://cdn.jsdelivr.net/gh/sktk55526-del/PrismCine@main/sources/live.m3u",
-                "https://gh-proxy.com/https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv4/result.m3u",
+                "https://gh-proxy.com/https://raw.githubusercontent.com/sktk55526-del/PrismCine/main/sources/live.m3u",
+                "https://live.zbds.top/tv/iptv4.m3u",
                 "https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv4/result.m3u"
+            )
+        ),
+        IptvSourcePreset(
+            id = "global_live",
+            label = "全球直播 · 港澳台/国际",
+            urls = listOf(
+                "https://cdn.jsdelivr.net/gh/sktk55526-del/PrismCine@main/sources/live_global.m3u",
+                "https://gh-proxy.com/https://raw.githubusercontent.com/sktk55526-del/PrismCine/main/sources/live_global.m3u",
+                "https://raw.githubusercontent.com/sktk55526-del/PrismCine/main/sources/live_global.m3u"
             )
         ),
         IptvSourcePreset(

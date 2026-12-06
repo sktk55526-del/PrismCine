@@ -43,20 +43,19 @@ jobs:
           PY
       - name: Sync bundled Android assets
         run: cp sources/cinedeck.json android/app/src/main/assets/cinedeck.json
-      - name: Sync live IPTV playlist (IPv4 priority)
-        run: |
-          curl -fsSL --max-time 20 "https://live.zbds.top/tv/iptv4.m3u" -o sources/live.m3u \
-            || curl -fsSL --max-time 20 "https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv4/result.m3u" -o sources/live.m3u \
-            || curl -fsSL --max-time 20 "https://raw.githubusercontent.com/DreamEditor/wang-tv-subs/main/live.m3u" -o sources/live.m3u \
-            || true
+      - name: Sync live IPTV playlist (domestic + global verified)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/discover_iptv.py --fast || true
       - name: Commit updated sources
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add sources/cinedeck.json sources/live.m3u android/app/src/main/assets/cinedeck.json
-          git diff --cached --quiet || git commit -m "chore: daily auto sync verified PrismCine sources"
+          git add sources/cinedeck.json sources/live.m3u sources/live_global.m3u android/app/src/main/assets/cinedeck.json
+          git diff --cached --quiet || git commit -m "chore: hourly auto sync verified PrismCine VOD & global IPTV"
           git push
       - name: Purge jsDelivr CDN cache for instant App refresh
         run: |
           curl -fsSL --max-time 10 "https://purge.jsdelivr.net/gh/sktk55526-del/PrismCine@main/sources/cinedeck.json" || true
           curl -fsSL --max-time 10 "https://purge.jsdelivr.net/gh/sktk55526-del/PrismCine@main/sources/live.m3u" || true
+          curl -fsSL --max-time 10 "https://purge.jsdelivr.net/gh/sktk55526-del/PrismCine@main/sources/live_global.m3u" || true

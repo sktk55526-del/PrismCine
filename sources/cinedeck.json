@@ -1,94 +1,78 @@
 {
   "version": 1,
-  "updated_at": 1796484350,
-  "total_healthy": 32,
+  "updated_at": 1796525770,
+  "total_healthy": 19,
   "sites": [
     {
-      "key": "huya_虎牙采集",
-      "name": "虎牙采集",
+      "key": "jinying",
+      "name": "金鹰资源",
       "type": 1,
-      "api": "https://www.huyaapi.com/api.php/provide/vod/?ac=list",
-      "latency_ms": 548,
-      "sample_title": "多伦多法律与秩序：犯罪倾向第四季"
-    },
-    {
-      "key": "极速资源",
-      "name": "极速资源",
-      "type": 1,
-      "api": "https://jszyapi.com/api.php/provide/vod/at/json/",
-      "latency_ms": 633,
-      "sample_title": "月薪八千被嫌弃"
-    },
-    {
-      "key": "jyzyapi_com_provide_vod_ddffc5",
-      "name": "金鹰资源采集网",
-      "type": 1,
-      "api": "https://jyzyapi.com/provide/vod",
-      "latency_ms": 1336,
-      "sample_title": "斗破苍穹 年番"
-    },
-    {
-      "key": "魔都资源",
-      "name": "魔都资源",
-      "type": 1,
-      "api": "https://caiji.moduapi.cc/api.php/provide/vod/?ac=list",
-      "latency_ms": 1426,
-      "sample_title": "氧毒素：耀眼的星"
+      "api": "http://jyzyapi.com/provide/vod/from/jinyingm3u8",
+      "latency_ms": 1393,
+      "sample_title": "转生了的大圣女，拼死隐瞒自己身为圣女"
     },
     {
       "key": "金鹰资源",
       "name": "金鹰资源切",
       "type": 1,
       "api": "http://jinyingzy.com/provide/vod",
-      "latency_ms": 1482,
-      "sample_title": "乡村度假2"
+      "latency_ms": 1464,
+      "sample_title": "借出去的魔力要用分期还款强制收回"
     },
     {
-      "key": "live053",
-      "name": "木吉资源",
+      "key": "maoyanzy_com_provide_vod",
+      "name": "猫眼资源",
       "type": 1,
-      "api": "https://mujiziyuan00.com/api.php/provide/vod",
-      "latency_ms": 3396,
-      "sample_title": "菲托·帕兹：歌中的世界"
+      "api": "https://maoyanzy.com/api.php/provide/vod",
+      "latency_ms": 1500,
+      "sample_title": "她主规则"
     },
     {
-      "key": "csp_xml_光速",
-      "name": "光速资源",
+      "key": "魔都资源",
+      "name": "魔都资源",
       "type": 1,
-      "api": "https://api.guangsuapi.com/api.php/provide/vod/from/gsm3u8/",
-      "latency_ms": 5640,
-      "sample_title": "乡村度假2"
+      "api": "https://caiji.moduapi.cc/api.php/provide/vod/?ac=list",
+      "latency_ms": 1990,
+      "sample_title": "我带超市穿到古代养丞相"
+    },
+    {
+      "key": "樱花资源",
+      "name": "樱花资源",
+      "type": 1,
+      "api": "https://m3u8.apiyhzy.com/api.php/provide/vod/?ac=list",
+      "latency_ms": 5722,
+      "sample_title": "打歌2026"
     },
     {
       "key": "api_wsyzy_net",
       "name": "无水印资源网采集接口",
       "type": 1,
       "api": "https://api.wsyzy.net/api.php/provide/vod",
-      "latency_ms": 5656,
-      "sample_title": "灵珠传：神妙奇珠"
+      "latency_ms": 5724,
+      "sample_title": "小也也要"
     },
     {
       "key": "cdn_dzzyapi_com_provide_vod",
       "name": "大众资源采集接口",
       "type": 1,
       "api": "https://cdn.dzzyapi.com/api.php/provide/vod",
-      "latency_ms": 5706,
+      "latency_ms": 5739,
       "sample_title": "卿色无双"
     },
     {
-      "key": "cms_diyi",
-      "name": "第一资源",
+      "key": "30e07a544ffe9b6069a1ba66d6442ca9",
+      "name": "24-樱花",
       "type": 1,
-      "api": "https://caiji.diyizy.net/api.php/provide/vod/",
-      "latency_ms": 5713,
-      "sample_title": "现在就出发 第四季"
+      "api": "https://api.apiyhzy.com/api.php/provide/vod/",
+      "latency_ms": 5746,
+      "sample_title": "打歌2026"
     },
     {
       "key": "yhzy_cc_provide_vod",
       "name": "樱花资源ᴴ",
       "type": 1,
       "api": "https://yhzy.cc/api.php/provide/vod",
-      "latency_ms": 5820,
+      "latency_ms": 5752,
       "sample_title": "打歌2026"
     },
     {
@@ -96,168 +80,80 @@
       "name": "火速 采集",
       "type": 1,
       "api": "https://api.huosuapi.cc/api.php/provide/vod/",
-      "latency_ms": 5822,
+      "latency_ms": 5760,
       "sample_title": "永恒"
     },
     {
-      "key": "30e07a544ffe9b6069a1ba66d6442ca9",
-      "name": "24-樱花",
+      "key": "cms_diyi",
+      "name": "第一资源",
       "type": 1,
-      "api": "https://api.apiyhzy.com/api.php/provide/vod/",
-      "latency_ms": 5823,
-      "sample_title": "打歌2026"
+      "api": "https://caiji.diyizy.net/api.php/provide/vod/",
+      "latency_ms": 5963,
+      "sample_title": "天蚕变1979"
     },
     {
-      "key": "csp_xml_ikun",
-      "name": "ikun资源",
+      "key": "ikun",
+      "name": "iKun资源",
       "type": 1,
-      "api": "https://ikunzyapi.com/api.php/provide/vod/from/ikm3u8/at/json",
-      "latency_ms": 5857,
-      "sample_title": "天赋"
+      "api": "https://ikunzyapi.com/api.php/provide/vod/?ac=list",
+      "latency_ms": 6145,
+      "sample_title": "神之珠"
     },
     {
-      "key": "csp_xml_新浪",
-      "name": "新浪资源",
+      "key": "fbfa5eed414e1f6137f2496a68005ef5",
+      "name": "43-HG",
       "type": 1,
-      "api": "https://api.xinlangapi.com/xinlangapi.php/provide//vod/",
-      "latency_ms": 5877,
-      "sample_title": "乡村度假2"
+      "api": "https://hong.hgyx.vip/api.php/provide/vod/",
+      "latency_ms": 6183,
+      "sample_title": "超宇宙刑事卡邦 无限：太阳哭泣之日"
     },
     {
-      "key": "速博资源",
-      "name": "速博资源",
+      "key": "live008",
+      "name": "360資源資源",
       "type": 1,
-      "api": "https://subocaiji.com/api.php/provide/vod/?ac=list",
-      "latency_ms": 5878,
-      "sample_title": "乡村度假2"
-    },
-    {
-      "key": "subocj_com_provide_vod",
-      "name": "速播资源",
-      "type": 1,
-      "api": "https://subocj.com/api.php/provide/vod",
-      "latency_ms": 5895,
-      "sample_title": "乡村度假2"
-    },
-    {
-      "key": "hhzyapi_com",
-      "name": "豪华资源",
-      "type": 1,
-      "api": "https://hhzyapi.com/api.php/provide/vod/from/hhm3u8/at/json",
-      "latency_ms": 6111,
-      "sample_title": "乡村度假2"
-    },
-    {
-      "key": "maoyanzy_com_provide_vod",
-      "name": "猫眼资源",
-      "type": 1,
-      "api": "https://maoyanzy.com/api.php/provide/vod",
-      "latency_ms": 6152,
-      "sample_title": "斯嘉丽小姐探案集第6季"
+      "api": "https://360zy.com/api.php/provide/vod/at/json",
+      "latency_ms": 6378,
+      "sample_title": "魔法探险家"
     },
     {
       "key": "猫眼影视",
       "name": "猫眼影视",
       "type": 1,
       "api": "https://api.maoyanapi.top/api.php/provide/vod/from/mym3u8/at/json",
-      "latency_ms": 6154,
-      "sample_title": "斯嘉丽小姐探案集第6季"
+      "latency_ms": 6782,
+      "sample_title": "我的甜蜜家园"
     },
     {
-      "key": "live041",
-      "name": "7-非凡",
+      "key": "www.jingpinx.com",
+      "name": "精品资源",
       "type": 1,
-      "api": "https://ffzy4.tv/api.php/provide/vod",
-      "latency_ms": 6248,
-      "sample_title": "好搭档2"
-    },
-    {
-      "key": "yonghu_ffzyapi8_com_at_json",
-      "name": "无广1线 非凡",
-      "type": 1,
-      "api": "https://yonghu.ffzyapi8.com/api.php/provide/vod/from/ffm3u8/at/json",
-      "latency_ms": 6248,
-      "sample_title": "谎言2026"
-    },
-    {
-      "key": "live038",
-      "name": "非凡资源",
-      "type": 1,
-      "api": "https://ffzy1.tv/api.php/provide/vod",
-      "latency_ms": 6249,
-      "sample_title": "好搭档2"
-    },
-    {
-      "key": "live036",
-      "name": "影视 非凡直连",
-      "type": 1,
-      "api": "https://ffzy.tv/api.php/provide/vod",
-      "latency_ms": 6254,
-      "sample_title": "好搭档2"
-    },
-    {
-      "key": "ffzy5_tv_provide_vod",
-      "name": "非凡资源站",
-      "type": 1,
-      "api": "https://ffzy5.tv/api.php/provide/vod",
-      "latency_ms": 6258,
-      "sample_title": "好搭档2"
-    },
-    {
-      "key": "www_hongniuzy3_com_provide_vod",
-      "name": "红牛资源",
-      "type": 1,
-      "api": "https://www.hongniuzy3.com/api.php/provide/vod",
-      "latency_ms": 6671,
-      "sample_title": "福星小子"
-    },
-    {
-      "key": "e743537b66dc4d8932f3a3800fdb7477",
-      "name": "37-豪华",
-      "type": 1,
-      "api": "https://www.haohuazy.com/api.php/provide/vod/",
-      "latency_ms": 6714,
-      "sample_title": "乡村度假2"
-    },
-    {
-      "key": "73b5c89acc8a7c24118857fc514e9218",
-      "name": "6-非凡",
-      "type": 1,
-      "api": "http://ffzy3.tv/api.php/provide/vod/",
-      "latency_ms": 7374,
-      "sample_title": "好搭档2"
-    },
-    {
-      "key": "ruyi",
-      "name": "如意资源",
-      "type": 1,
-      "api": "https://cj.rycjapi.com/api.php/provide/vod/?ac=list",
-      "latency_ms": 8206,
-      "sample_title": "顶点武装"
+      "api": "https://www.jingpinx.com/api.php/provide/vod",
+      "latency_ms": 6808,
+      "sample_title": "想要點外送肉棒的小姐姐"
     },
     {
       "key": "ibox_ry",
       "name": "iBox如意资源",
       "type": 1,
       "api": "https://cj.rytvapi.com/api.php/provide/vod/from/rym3u8/",
-      "latency_ms": 8251,
-      "sample_title": "顶点武装"
+      "latency_ms": 8303,
+      "sample_title": "凌天独尊"
     },
     {
-      "key": "live009",
-      "name": "360資源資源",
+      "key": "live031",
+      "name": "如意采集",
       "type": 1,
-      "api": "https://360zy.com/api.php/provide/vod/at/json",
-      "latency_ms": 8355,
-      "sample_title": "超宇宙刑事卡邦 无限：太阳哭泣之日"
+      "api": "https://cj.rycjapi.com/api.php/provide/vod/at/json",
+      "latency_ms": 8585,
+      "sample_title": "凌天独尊"
     },
     {
       "key": "e5df2aa0492ba0d57b047c1cdf009001",
       "name": "66-360",
       "type": 1,
       "api": "https://360zy.tv/api.php/provide/vod/",
-      "latency_ms": 9783,
-      "sample_title": "天赋"
+      "latency_ms": 8878,
+      "sample_title": "脱衣舞俱乐部第三季"
     }
   ]
 }

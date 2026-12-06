@@ -1,0 +1,37 @@
+name: Daily Discover Recent GitHub & Web Sources
+
+on:
+  schedule:
+    # 每天北京时间 04:30 (UTC 20:30) 自动全网 + GitHub 搜索近半年活跃片源并真实验活入库
+    - cron: "30 20 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: sync-sources
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Discover & verify recent 6-month GitHub & web VOD sources
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/discover_sources.py
+      - name: Commit newly discovered verified sources
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add sources/cinedeck.json sources/discovered_upstreams.txt android/app/src/main/assets/cinedeck.json
+          git diff --cached --quiet || git commit -m "chore: daily discover recent 6-month GitHub & web VOD sources"
+          git push
+      - name: Purge jsDelivr CDN cache
+        run: |
+          curl -fsSL --max-time 10 "https://purge.jsdelivr.net/gh/sktk55526-del/PrismCine@main/sources/cinedeck.json" || true

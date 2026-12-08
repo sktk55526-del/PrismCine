@@ -23,10 +23,10 @@ jobs:
           python-version: "3.11"
       - name: Benchmark all sources (2-pass) and sort fastest first
         run: python3 scripts/sort_sources_by_speed.py
-      - name: Sync live IPTV playlist (domestic + global verified)
+      - name: Sync live IPTV playlist (GitHub auto-discovery + HK/MO/TW + global verified)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 scripts/discover_iptv.py --fast || true
+        run: python3 scripts/discover_iptv.py || true
       - name: Commit hourly speed-sorted sources
         run: |
           git config user.name "github-actions[bot]"

@@ -146,21 +146,23 @@ def parse_m3u(text: str, override_group: str | None = None) -> list[dict]:
 
 
 def discover_recent_github_iptv(days: int = 180) -> list[str]:
-    """搜索 GitHub 近半年活跃更新的全球/港澳台 IPTV 仓库 m3u 直链。"""
+    """搜索 GitHub 近半年活跃更新的港澳台/国内/全球 IPTV 仓库 m3u/txt 直链。"""
     cutoff = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days)).strftime("%Y-%m-%d")
     urls: list[str] = []
-    for kw in ("iptv m3u ipv4", "iptv global m3u"):
+    seen_repos: set[str] = set()
+    for kw in ("港澳台 iptv m3u", "iptv m3u ipv4", "iptv global m3u", "iptv tvbox m3u"):
         q = urllib.parse.quote(f"{kw} pushed:>={cutoff}")
-        api = f"https://api.github.com/search/repositories?q={q}&sort=updated&order=desc&per_page=6"
+        api = f"https://api.github.com/search/repositories?q={q}&sort=updated&order=desc&per_page=8"
         try:
             data = json.loads(http_get(api, timeout=8, github_api=True))
             for item in data.get("items", []):
                 fn = item.get("full_name", "")
                 br = item.get("default_branch", "main")
                 desc = f"{fn} {item.get('description') or ''}"
-                if not fn or NSFW_RE.search(desc) or fn.lower() == "sktk55526-del/prismcine":
+                if not fn or fn in seen_repos or NSFW_RE.search(desc) or fn.lower() == "sktk55526-del/prismcine":
                     continue
-                for cand in ("live.m3u", "iptv.m3u", "ipv4.m3u", "global.m3u", "index.m3u"):
+                seen_repos.add(fn)
+                for cand in ("live_gangtai.m3u", "live.m3u", "iptv.m3u", "ipv4.m3u", "result.m3u", "live.txt"):
                     urls.append(f"https://raw.githubusercontent.com/{fn}/{br}/{cand}")
         except Exception as e:
             print(f"[GitHub IPTV Search] '{kw}' skipped: {e}", file=sys.stderr)
@@ -272,18 +274,29 @@ def main() -> int:
 
     if not fast_mode:
         gh_m3us = discover_recent_github_iptv(days=180)
-        print(f"[GitHub IPTV] Probing {len(gh_m3us)} recent repo M3U candidates")
+        print(f"[GitHub IPTV] Probing {len(gh_m3us)} recent repo M3U/TXT candidates")
 
         def fetch_gh_m3u(u: str) -> list[dict]:
             try:
-                txt = http_get(u, timeout=6, max_bytes=800_000)
-                if "#EXTM3U" not in txt and "#EXTINF" not in txt:
+                txt = http_get(u, timeout=6, max_bytes=1_500_000)
+                if "#EXTM3U" not in txt and "#EXTINF" not in txt and ",http" not in txt:
                     return []
-                return parse_m3u(txt, override_group="欧美精选")[:20]
+                parsed = parse_m3u(txt)
+                # 优先提取港澳台频道进入「港澳台频道」，其余抽样补充海外精选
+                hkmt = []
+                other = []
+                for c in parsed:
+                    if HKMT_RE.search(f"{c['group']} {c['name']}"):
+                        c["group"] = "港澳台频道"
+                        hkmt.append(c)
+                    else:
+                        c["group"] = "欧美精选"
+                        other.append(c)
+                return hkmt[:45] + other[:10]
             except Exception:
                 return []
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ex:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=12) as ex:
             for batch in ex.map(fetch_gh_m3u, gh_m3us):
                 for c in batch:
                     if c["url"] not in seen_urls:
@@ -301,22 +314,26 @@ def main() -> int:
 
     live_global.sort(key=lambda x: x["_ms"])
 
-    # 按分组去重同名频道并限制每组上限，保证列表清爽不臃肿
+    # 按分组保留每台最多 3 条最快备用线路（支持 App 直播卡顿自动秒切容灾）
     curated_global: list[dict] = []
-    group_counts: dict[str, int] = {}
-    seen_names: set[str] = set()
+    group_unique_counts: dict[str, int] = {}
+    name_line_counts: dict[str, int] = {}
     for ch in live_global:
         grp = ch["group"]
         cap = GROUP_CAP.get(grp, 25)
         norm_name = re.sub(r"\s+", "", ch["name"]).lower()
-        if group_counts.get(grp, 0) >= cap or norm_name in seen_names:
+        existing_lines = name_line_counts.get(norm_name, 0)
+        if existing_lines >= 3:
             continue
-        seen_names.add(norm_name)
-        group_counts[grp] = group_counts.get(grp, 0) + 1
+        if existing_lines == 0 and group_unique_counts.get(grp, 0) >= cap:
+            continue
+        if existing_lines == 0:
+            group_unique_counts[grp] = group_unique_counts.get(grp, 0) + 1
+        name_line_counts[norm_name] = existing_lines + 1
         curated_global.append(ch)
 
-    print(f"[Global Verified] Live playable global channels: {len(curated_global)}")
-    for g, cnt in sorted(group_counts.items()):
+    print(f"[Global Verified] Live playable global streams: {len(curated_global)} (unique channels: {sum(group_unique_counts.values())})")
+    for g, cnt in sorted(group_unique_counts.items()):
         print(f"  - {g}: {cnt} 台")
 
     # 4. 合并输出（防缩水：如果全球探活太少则保留旧 live_global.m3u）

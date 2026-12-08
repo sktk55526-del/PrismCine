@@ -35,7 +35,8 @@ GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "").strip()
 NSFW_RE = re.compile(
     r"(adult|xxx|porn|sex|18\+|nsfw|hentai|erotic|playboy|brazzers|hustler|"
     r"成人|伦理|福利|情色|色情|三级|写真|私密|午夜|无码|有码|"
-    r"ntd\s*tv|ntdtv|新唐人|大纪元|supreme\s*master)",
+    r"ntd\s*tv|ntdtv|新唐人|大纪元|supreme\s*master|"
+    r"antiserver\.kuwo\.cn|music_|\.mp3(\?|$)|\.aac(\?|$)|r\.jdshipin\.com)",
     re.IGNORECASE,
 )
 
@@ -45,9 +46,10 @@ CN_BASE_FEEDS = [
     "https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv4/result.m3u",
 ]
 
-# 港澳台频道识别关键词（用于从综合大源中精准提取港澳台频道）
+# 港澳台频道识别关键词（精准匹配，避免误伤“凤凰传奇”等音乐）
 HKMT_RE = re.compile(
-    r"(港澳|香港|澳门|澳門|台湾|台灣|翡翠|明珠|本港|凤凰|鳳凰|viutv|tvb|rthk|hoy|now|"
+    r"(港澳|香港|澳门|澳門|台湾|台灣|翡翠|明珠|本港|凤凰卫视|凤凰中文|凤凰资讯|凤凰香港|"
+    r"鳳凰衛視|鳳凰中文|鳳凰資訊|鳳凰香港|viutv|tvb|rthk|hoy|nowtv|"
     r"澳视|澳視|澳亚|澳亞|莲花|蓮花|东森|東森|三立|民视|民視|中天|中视|中視|华视|華視|"
     r"台视|台視|纬来|緯來|年代|壹新闻|壹新聞|非凡|公视|公視|大爱|大愛|寰宇|镜新闻|鏡新聞|"
     r"八大|龙祥|龍祥|好莱坞|好萊塢|星卫|星衛|美亚|美亞|天映|hbo|axn|cinemax|star movies)",
@@ -170,24 +172,65 @@ def discover_recent_github_iptv(days: int = 180) -> list[str]:
 
 
 def probe_stream(ch: dict) -> dict | None:
-    """真实验活直播流：必须 HTTP 200 且返回有效流内容（排除 403/404/地理封锁/HTML 报错页）。"""
+    """深度真实验活直播流：
+    1. 必须 HTTP 200 且非 HTML 报错页；
+    2. 若为 .m3u8 清单，必须顺藤摸瓜拉取第一片真实 .ts 视频切片（≥2KB）且实测速度 ≥120 KB/s，彻底消灭“清单 200 但切片 404/空包/龟速”的假活台！
+    3. 首包+首片总耗时 ≤4.0s，确保点开即播不卡顿。
+    """
     u = ch["url"]
     t0 = time.time()
     try:
         req = urllib.request.Request(u, headers={"User-Agent": UA})
-        with urllib.request.urlopen(req, timeout=5, context=SSL_CTX) as r:
+        with urllib.request.urlopen(req, timeout=4.5, context=SSL_CTX) as r:
             if r.status != 200:
                 return None
-            chunk = r.read(512)
-            if len(chunk) < 32:
+            final_url = r.geturl()
+            head = r.read(65536)
+            if len(head) < 32:
                 return None
-            low = chunk[:120].lower()
+            low = head[:120].lower()
             if b"<html" in low or b"<!doctype" in low:
                 return None
-            ms = int((time.time() - t0) * 1000)
-            # 过滤首包响应超过 3.2 秒的慢卡顿流，只保留流畅直播源
-            if ms > 3200:
-                return None
+
+            if b"#EXTM3U" in head[:256]:
+                text = head.decode("utf-8", errors="ignore")
+                seg_lines = [l.strip() for l in text.splitlines() if l.strip() and not l.startswith("#")]
+                if not seg_lines:
+                    return None
+                seg_url = urllib.parse.urljoin(final_url, seg_lines[0])
+                if ".m3u8" in seg_url.lower() and "#EXT-X-STREAM-INF" in text:
+                    req2 = urllib.request.Request(seg_url, headers={"User-Agent": UA})
+                    with urllib.request.urlopen(req2, timeout=4.5, context=SSL_CTX) as r2:
+                        if r2.status != 200:
+                            return None
+                        sub_final = r2.geturl()
+                        sub_text = r2.read(65536).decode("utf-8", errors="ignore")
+                        sub_lines = [l.strip() for l in sub_text.splitlines() if l.strip() and not l.startswith("#")]
+                        if not sub_lines:
+                            return None
+                        seg_url = urllib.parse.urljoin(sub_final, sub_lines[0])
+                t_seg = time.time()
+                req_s = urllib.request.Request(seg_url, headers={"User-Agent": UA})
+                with urllib.request.urlopen(req_s, timeout=4.5, context=SSL_CTX) as rs:
+                    if rs.status != 200:
+                        return None
+                    seg_bytes = rs.read(131072)
+                    if len(seg_bytes) < 2048:
+                        return None
+                    seg_dt = max(time.time() - t_seg, 0.01)
+                    kbps = (len(seg_bytes) / 1024.0) / seg_dt
+                    ms = int((time.time() - t0) * 1000)
+                    if ms > 4000 or kbps < 120.0:
+                        return None
+            else:
+                more = r.read(98304)
+                total_bytes = len(head) + len(more)
+                dt = max(time.time() - t0, 0.01)
+                kbps = (total_bytes / 1024.0) / dt
+                ms = int(dt * 1000)
+                if total_bytes < 4096 or ms > 4000 or kbps < 120.0:
+                    return None
+
             out = dict(ch)
             out["_ms"] = ms
             return out

@@ -23,6 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LIVE_M3U = ROOT / "sources" / "live.m3u"
 LIVE_GLOBAL_M3U = ROOT / "sources" / "live_global.m3u"
+LIVE_HKMT_M3U = ROOT / "sources" / "live_hkmt.m3u"
 
 SSL_CTX = ssl.create_default_context()
 SSL_CTX.check_hostname = False
@@ -33,7 +34,8 @@ GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "").strip()
 
 NSFW_RE = re.compile(
     r"(adult|xxx|porn|sex|18\+|nsfw|hentai|erotic|playboy|brazzers|hustler|"
-    r"成人|伦理|福利|情色|色情|三级|写真|私密|午夜|无码|有码)",
+    r"成人|伦理|福利|情色|色情|三级|写真|私密|午夜|无码|有码|"
+    r"ntd\s*tv|ntdtv|新唐人|大纪元|supreme\s*master)",
     re.IGNORECASE,
 )
 
@@ -43,11 +45,31 @@ CN_BASE_FEEDS = [
     "https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv4/result.m3u",
 ]
 
+# 港澳台频道识别关键词（用于从综合大源中精准提取港澳台频道）
+HKMT_RE = re.compile(
+    r"(港澳|香港|澳门|澳門|台湾|台灣|翡翠|明珠|本港|凤凰|鳳凰|viutv|tvb|rthk|hoy|now|"
+    r"澳视|澳視|澳亚|澳亞|莲花|蓮花|东森|東森|三立|民视|民視|中天|中视|中視|华视|華視|"
+    r"台视|台視|纬来|緯來|年代|壹新闻|壹新聞|非凡|公视|公視|大爱|大愛|寰宇|镜新闻|鏡新聞|"
+    r"八大|龙祥|龍祥|好莱坞|好萊塢|星卫|星衛|美亚|美亞|天映|hbo|axn|cinemax|star movies)",
+    re.IGNORECASE,
+)
+
+# 港澳台专属与综合上游源（全量测活后写入 live_hkmt.m3u，并合并入 live_global.m3u / live.m3u）
+HKMT_FEEDS: list[tuple[str, bool, int]] = [
+    # (URL, 是否需要用 HKMT_RE 过滤, 最多抽样数)
+    ("https://raw.githubusercontent.com/Free-TV/IPTV/master/playlists/playlist_hong_kong.m3u8", False, 60),
+    ("https://raw.githubusercontent.com/Free-TV/IPTV/master/playlists/playlist_taiwan.m3u8", False, 80),
+    ("https://iptv-org.github.io/iptv/countries/hk.m3u", False, 80),
+    ("https://iptv-org.github.io/iptv/countries/mo.m3u", False, 40),
+    ("https://iptv-org.github.io/iptv/countries/tw.m3u", False, 100),
+    ("https://raw.githubusercontent.com/suxuang/myIPTV/main/ipv4.m3u", True, 120),
+    ("https://raw.githubusercontent.com/YanG-1989/m3u/main/Gather.m3u", True, 120),
+    ("https://raw.githubusercontent.com/Kimentanm/aptv/master/m3u/iptv.m3u", True, 120),
+]
+
 # 全球权威开源 IPTV 分类/地区源 (iptv-org)
 GLOBAL_FEEDS: list[tuple[str, str, int]] = [
     # (中文分组名, M3U URL, 每组最多抽样测活数)
-    ("港澳台频道", "https://iptv-org.github.io/iptv/countries/hk.m3u", 45),
-    ("港澳台频道", "https://iptv-org.github.io/iptv/countries/tw.m3u", 55),
     ("华语国际", "https://iptv-org.github.io/iptv/countries/sg.m3u", 25),
     ("国际新闻", "https://iptv-org.github.io/iptv/categories/news.m3u", 60),
     ("全球体育", "https://iptv-org.github.io/iptv/categories/sports.m3u", 55),
@@ -61,7 +83,7 @@ GLOBAL_FEEDS: list[tuple[str, str, int]] = [
 ]
 
 GROUP_CAP = {
-    "港澳台频道": 40,
+    "港澳台频道": 120,
     "华语国际": 15,
     "国际新闻": 35,
     "全球体育": 30,
@@ -202,9 +224,32 @@ def main() -> int:
         cn_channels = [c for c in parse_m3u(LIVE_M3U.read_text(encoding="utf-8")) if c["group"] not in GROUP_CAP]
         print(f"[CN Base] Kept {len(cn_channels)} existing domestic channels")
 
-    # 2. 搜集全球直播候选（iptv-org 分类/地区源 + 近半年 GitHub 活跃 IPTV 仓）
+    # 2. 搜集港澳台 + 全球直播候选
     global_candidates: list[dict] = []
     seen_urls: set[str] = {c["url"] for c in cn_channels}
+
+    def fetch_hkmt(spec: tuple[str, bool, int]) -> list[dict]:
+        url, need_filter, limit = spec
+        try:
+            txt = http_get(url, timeout=10, max_bytes=3_000_000)
+            chs = parse_m3u(txt)
+            if need_filter:
+                chs = [c for c in chs if HKMT_RE.search(f"{c['group']} {c['name']}")]
+            for c in chs:
+                c["group"] = "港澳台频道"
+            hls = [c for c in chs if ".m3u8" in c["url"].lower()]
+            others = [c for c in chs if ".m3u8" not in c["url"].lower()]
+            return (hls + others)[:limit]
+        except Exception as e:
+            print(f"[HKMT Feed] {url} failed: {e}", file=sys.stderr)
+            return []
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ex:
+        for batch in ex.map(fetch_hkmt, HKMT_FEEDS):
+            for c in batch:
+                if c["url"] not in seen_urls:
+                    seen_urls.add(c["url"])
+                    global_candidates.append(c)
 
     def fetch_global(spec: tuple[str, str, int]) -> list[dict]:
         grp, url, limit = spec
@@ -286,9 +331,15 @@ def main() -> int:
         print("[Dry Run] Skipping file writes.")
         return 0
 
+    hkmt_channels = [c for c in curated_global if c["group"] == "港澳台频道"]
+    if len(hkmt_channels) < 10 and LIVE_HKMT_M3U.exists():
+        hkmt_channels = parse_m3u(LIVE_HKMT_M3U.read_text(encoding="utf-8"))
+        print(f"[Shrink Guard] Kept existing {len(hkmt_channels)} HK/MO/TW channels")
+
+    write_m3u(LIVE_HKMT_M3U, hkmt_channels)
     write_m3u(LIVE_GLOBAL_M3U, curated_global)
     write_m3u(LIVE_M3U, merged_all)
-    print(f"[Done] Wrote {LIVE_GLOBAL_M3U.name} ({len(curated_global)}) and {LIVE_M3U.name} ({len(merged_all)})")
+    print(f"[Done] Wrote {LIVE_HKMT_M3U.name} ({len(hkmt_channels)}), {LIVE_GLOBAL_M3U.name} ({len(curated_global)}) and {LIVE_M3U.name} ({len(merged_all)})")
     return 0
 
 

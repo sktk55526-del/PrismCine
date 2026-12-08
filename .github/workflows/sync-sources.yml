@@ -31,7 +31,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add sources/cinedeck.json sources/live.m3u sources/live_global.m3u android/app/src/main/assets/cinedeck.json
+          git add sources/cinedeck.json sources/live.m3u sources/live_global.m3u sources/live_hkmt.m3u android/app/src/main/assets/cinedeck.json
           git diff --cached --quiet || git commit -m "chore: hourly 2-pass speed sort (88 VOD sources) & global IPTV sync"
           git push
       - name: Purge jsDelivr CDN cache for instant App refresh
@@ -39,3 +39,4 @@ jobs:
           curl -fsSL --max-time 10 "https://purge.jsdelivr.net/gh/sktk55526-del/PrismCine@main/sources/cinedeck.json" || true
           curl -fsSL --max-time 10 "https://purge.jsdelivr.net/gh/sktk55526-del/PrismCine@main/sources/live.m3u" || true
           curl -fsSL --max-time 10 "https://purge.jsdelivr.net/gh/sktk55526-del/PrismCine@main/sources/live_global.m3u" || true
+          curl -fsSL --max-time 10 "https://purge.jsdelivr.net/gh/sktk55526-del/PrismCine@main/sources/live_hkmt.m3u" || true

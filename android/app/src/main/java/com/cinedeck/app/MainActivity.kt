@@ -108,7 +108,33 @@ class MainActivity : ComponentActivity() {
             }
 
             Box(modifier = Modifier.fillMaxSize()) {
-                    val playing = playingMovie
+                val playing = playingMovie
+                val onPlay: (UiMovie, Int) -> Unit = { movie, ep ->
+                    scope.launch {
+                        repo.recordPlayStart(movie, ep)
+                        activeLines = repo.loadPlayLines(movie)
+                        playingMovie = movie to ep
+                    }
+                }
+
+                // 保持主壳始终挂载在底层（不因进出播放器而重建），确保片库分类（如“动漫”）、年份、搜索与首页榜单 100% 保留不重置
+                if (isTv) {
+                    TvAppShell(
+                        repo = repo,
+                        deviceProfile = deviceProfile,
+                        navState = tvNavState,
+                        onPlayMovie = onPlay,
+                        onExitApp = { finish() },
+                        onHomeReady = { homeDataReady = true }
+                    )
+                } else {
+                    MobileAppShell(
+                        repo = repo,
+                        onPlayMovie = onPlay,
+                        onHomeReady = { homeDataReady = true }
+                    )
+                }
+
                 if (playing != null) {
                     val isLive = playing.first.siteKey == "iptv"
                     val initialPos = if (isLive) 0L else repo.getSavedProgressSec(playing.first, playing.second)
@@ -156,31 +182,6 @@ class MainActivity : ComponentActivity() {
                             },
                             onLoadCrossSiteLines = crossLoader,
                             onBack = { playingMovie = null }
-                        )
-                    }
-                } else {
-                    val onPlay: (UiMovie, Int) -> Unit = { movie, ep ->
-                        scope.launch {
-                            repo.recordPlayStart(movie, ep)
-                            activeLines = repo.loadPlayLines(movie)
-                            playingMovie = movie to ep
-                        }
-                    }
-
-                    if (isTv) {
-                        TvAppShell(
-                            repo = repo,
-                            deviceProfile = deviceProfile,
-                            navState = tvNavState,
-                            onPlayMovie = onPlay,
-                            onExitApp = { finish() },
-                            onHomeReady = { homeDataReady = true }
-                        )
-                    } else {
-                        MobileAppShell(
-                            repo = repo,
-                            onPlayMovie = onPlay,
-                            onHomeReady = { homeDataReady = true }
                         )
                     }
                 }

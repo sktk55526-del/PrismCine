@@ -55,11 +55,20 @@ object IptvRepository {
             )
         ),
         IptvSourcePreset(
+            id = "hkmt_live",
+            label = "港澳台高清专线",
+            urls = listOf(
+                "https://gh-proxy.com/https://raw.githubusercontent.com/sktk55526-del/PrismCine/main/sources/live_hkmt.m3u",
+                "https://cdn.jsdelivr.net/gh/sktk55526-del/PrismCine@main/sources/live_hkmt.m3u",
+                "https://raw.githubusercontent.com/sktk55526-del/PrismCine/main/sources/live_hkmt.m3u"
+            )
+        ),
+        IptvSourcePreset(
             id = "global_live",
             label = "全球直播 · 港澳台/国际",
             urls = listOf(
-                "https://cdn.jsdelivr.net/gh/sktk55526-del/PrismCine@main/sources/live_global.m3u",
                 "https://gh-proxy.com/https://raw.githubusercontent.com/sktk55526-del/PrismCine/main/sources/live_global.m3u",
+                "https://cdn.jsdelivr.net/gh/sktk55526-del/PrismCine@main/sources/live_global.m3u",
                 "https://raw.githubusercontent.com/sktk55526-del/PrismCine/main/sources/live_global.m3u"
             )
         ),
@@ -223,7 +232,7 @@ object IptvRepository {
                 pendingName = ""
             }
         }
-        return result.take(500)
+        return result.take(800)
     }
 
     private fun parseTxt(text: String): List<IptvChannel> {
@@ -242,6 +251,62 @@ object IptvRepository {
                 result.add(IptvChannel(left, currentGroup, right))
             }
         }
-        return result.take(500)
+        return result.take(800)
+    }
+
+    /**
+     * 将同一分组内的同名频道自动聚合为「多线路容灾」结构：
+     * - 频道号唯一（不重复），每个频道自动挂载全部备用线路（线路 1 主力 / 线路 2 备用 / 线路 3 备用）
+     * - 播放器卡顿超过 4.5s 或断流时自动切到该频道的下一条备用源
+     */
+    fun buildLiveMovieWithBackupLines(
+        groupChannels: List<IptvChannel>,
+        clickedIdx: Int
+    ): Pair<UiMovie, Int> {
+        val clicked = groupChannels.getOrNull(clickedIdx) ?: groupChannels.first()
+        val clickedKey = clicked.name.trim().lowercase().replace(Regex("\\s+"), "")
+
+        val grouped = LinkedHashMap<String, MutableList<IptvChannel>>()
+        for (item in groupChannels) {
+            val key = item.name.trim().lowercase().replace(Regex("\\s+"), "")
+            val bucket = grouped.getOrPut(key) { mutableListOf() }
+            if (bucket.none { it.streamUrl == item.streamUrl }) {
+                bucket.add(item)
+            }
+        }
+
+        val uniqueEntries = grouped.entries.toList()
+        val targetEpIdx = (uniqueEntries.indexOfFirst { it.key == clickedKey }.takeIf { it >= 0 } ?: 0) + 1
+        val maxLines = (uniqueEntries.maxOfOrNull { it.value.size } ?: 1).coerceIn(1, 6)
+
+        val playLines = (0 until maxLines).map { slot ->
+            val eps = uniqueEntries.mapIndexedNotNull { idx, entry ->
+                val ch = entry.value.getOrNull(slot) ?: return@mapIndexedNotNull null
+                UiEpisode(index = idx + 1, title = entry.value.first().name, streamUrl = ch.streamUrl)
+            }
+            val label = if (slot == 0) "主力线路 1" else "备用线路 ${slot + 1}"
+            UiPlayLine(
+                name = label,
+                pingMs = 20 + slot * 20,
+                healthy = true,
+                episodes = eps
+            )
+        }.filter { it.episodes.isNotEmpty() }
+
+        val liveMovie = UiMovie(
+            id = "iptv_${clicked.group}_${clickedKey}",
+            siteKey = "iptv",
+            siteName = "电视直播",
+            title = clicked.group,
+            posterUrl = clicked.logoUrl.orEmpty(),
+            year = "LIVE",
+            category = clicked.group,
+            quality = "直播",
+            pingMs = 28,
+            description = "电视直播频道（清屏时按上下键换台，卡顿自动切备用源）",
+            episodeCount = uniqueEntries.size,
+            preloadedLines = playLines
+        )
+        return liveMovie to targetEpIdx
     }
 }

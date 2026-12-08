@@ -216,11 +216,11 @@ fun ExoPlayerScreen(
 
         val exoPlayer = remember {
 
-        // 直播需要更大的起播与重缓冲安全垫（2s / 4s），避免紧贴直播边缘反复卡顿转圈
-        val minBuf = if (isLive) 15_000 else (deviceProfile?.minBufferMs ?: 15_000)
-        val maxBuf = if (isLive) 35_000 else (deviceProfile?.maxBufferMs ?: 45_000)
-        val startBuf = if (isLive) 2_000 else (deviceProfile?.playbackStartMs ?: 500)
-        val rebufMs = if (isLive) 4_000 else (deviceProfile?.rebufferMs ?: 1_000)
+        // 直播快启缓冲（1.5s 起播 / 3s 重缓冲）+ 快速失败重试（2 次），坏源秒失败触发自动切备用台源
+        val minBuf = if (isLive) 12_000 else (deviceProfile?.minBufferMs ?: 15_000)
+        val maxBuf = if (isLive) 30_000 else (deviceProfile?.maxBufferMs ?: 45_000)
+        val startBuf = if (isLive) 1_500 else (deviceProfile?.playbackStartMs ?: 500)
+        val rebufMs = if (isLive) 3_000 else (deviceProfile?.rebufferMs ?: 1_000)
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(minBuf, maxBuf, startBuf, rebufMs)
@@ -231,7 +231,7 @@ fun ExoPlayerScreen(
             .setEnableDecoderFallback(true)
 
         val mediaSourceFactory = DefaultMediaSourceFactory(httpFactory)
-            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(if (isLive) 4 else 3))
+            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(if (isLive) 2 else 3))
 
         val audioAttrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -422,19 +422,23 @@ fun ExoPlayerScreen(
     var prefetchedNextForEp by remember(movie.id, currentEpIdx, activeLineIdx) { mutableStateOf(false) }
 
     fun tryAutoFailover(reason: String): Boolean {
-        if (isLive || allLines.size <= 1 || triedFailoverLines.size >= 4) return false
+        if (allLines.size <= 1 || triedFailoverLines.size >= 4) return false
         val candidates = allLines.withIndex()
             .filter { (idx, line) ->
                 idx != activeLineIdx &&
                     idx !in triedFailoverLines &&
                     line.healthy &&
-                    (line.episodes.any { it.index == currentEpIdx && it.streamUrl.isNotBlank() } ||
-                        line.episodes.getOrNull((currentEpIdx - 1).coerceAtLeast(0))?.streamUrl?.isNotBlank() == true ||
-                        (currentEpIdx <= 1 && line.episodes.firstOrNull()?.streamUrl?.isNotBlank() == true))
+                    if (isLive) {
+                        line.episodes.any { it.index == currentEpIdx && it.streamUrl.isNotBlank() }
+                    } else {
+                        (line.episodes.any { it.index == currentEpIdx && it.streamUrl.isNotBlank() } ||
+                            line.episodes.getOrNull((currentEpIdx - 1).coerceAtLeast(0))?.streamUrl?.isNotBlank() == true ||
+                            (currentEpIdx <= 1 && line.episodes.firstOrNull()?.streamUrl?.isNotBlank() == true))
+                    }
             }
             .sortedBy { it.value.pingMs ?: 9_999 }
         val best = candidates.firstOrNull() ?: return false
-        if (positionSec > 2.0) {
+        if (!isLive && positionSec > 2.0) {
             pendingResumeSec = positionSec
         }
         triedFailoverLines = triedFailoverLines + activeLineIdx
@@ -459,12 +463,13 @@ fun ExoPlayerScreen(
             bufferedSec = ((bufMs - posMs) / 1000.0).coerceAtLeast(0.0)
             isBuffering = exoPlayer.playbackState == Player.STATE_BUFFERING
 
-            // 1) 卡顿自动无感切最快线路：连续转圈超过 5.5 秒（22 * 250ms）自动切换延迟最低的备用线并续接秒数
-            if (!isLive && isBuffering && !isPaused && !isSeeking && !dpadSeeking && streamUrl.isNotBlank()) {
+            // 1) 卡顿自动无感切最快线路：直播连续转圈 > 4.5s（18*250ms）、点播 > 5.5s（22*250ms）自动切换备用线
+            val stallLimit = if (isLive) 18 else 22
+            if (isBuffering && !isPaused && !isSeeking && !dpadSeeking && streamUrl.isNotBlank()) {
                 stallTicks++
-                if (stallTicks >= 22) {
+                if (stallTicks >= stallLimit) {
                     stallTicks = 0
-                    tryAutoFailover("当前线路卡顿")
+                    tryAutoFailover(if (isLive) "当前直播源卡顿" else "当前线路卡顿")
                 }
             } else {
                 stallTicks = 0
@@ -555,14 +560,14 @@ fun ExoPlayerScreen(
                     toastMessage = "直播流波动，已自动重新对齐最新画面"
                     return
                 }
-                // 直播或特殊封装解码失败时自动无缝切换 IJK(FFmpeg) 兜底
+                // 优先自动无缝切换当前频道/影片的最快备用线路（直播+点播双支持）
+                if (tryAutoFailover(if (isLive) "当前直播源异常" else "当前线路异常")) {
+                    return
+                }
+                // 所有备用线都失败且为直播特殊封装编码时，自动切换 IJK(FFmpeg) 兜底
                 if (isLive && !audioFallbackTriggered && onFallbackToIjk != null) {
                     audioFallbackTriggered = true
                     onFallbackToIjk("当前频道采用特殊编码，已自动切换 FFmpeg 软解")
-                    return
-                }
-                // 点播线路报错时自动无缝切换最快备用线路并续接秒数
-                if (!isLive && tryAutoFailover("当前线路异常")) {
                     return
                 }
                 isBuffering = false

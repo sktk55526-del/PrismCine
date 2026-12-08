@@ -370,19 +370,23 @@ fun IjkPlayerScreen(
     var prefetchedNextForEp by remember(movie.id, currentEpIdx, activeLineIdx) { mutableStateOf(false) }
 
     fun tryAutoFailover(reason: String): Boolean {
-        if (isLive || allLines.size <= 1 || triedFailoverLines.size >= 4) return false
+        if (allLines.size <= 1 || triedFailoverLines.size >= 4) return false
         val candidates = allLines.withIndex()
             .filter { (idx, line) ->
                 idx != activeLineIdx &&
                     idx !in triedFailoverLines &&
                     line.healthy &&
-                    (line.episodes.any { it.index == currentEpIdx && it.streamUrl.isNotBlank() } ||
-                        line.episodes.getOrNull((currentEpIdx - 1).coerceAtLeast(0))?.streamUrl?.isNotBlank() == true ||
-                        (currentEpIdx <= 1 && line.episodes.firstOrNull()?.streamUrl?.isNotBlank() == true))
+                    if (isLive) {
+                        line.episodes.any { it.index == currentEpIdx && it.streamUrl.isNotBlank() }
+                    } else {
+                        (line.episodes.any { it.index == currentEpIdx && it.streamUrl.isNotBlank() } ||
+                            line.episodes.getOrNull((currentEpIdx - 1).coerceAtLeast(0))?.streamUrl?.isNotBlank() == true ||
+                            (currentEpIdx <= 1 && line.episodes.firstOrNull()?.streamUrl?.isNotBlank() == true))
+                    }
             }
             .sortedBy { it.value.pingMs ?: 9_999 }
         val best = candidates.firstOrNull() ?: return false
-        if (positionSec > 2.0) {
+        if (!isLive && positionSec > 2.0) {
             pendingResumeSec = positionSec
         }
         triedFailoverLines = triedFailoverLines + activeLineIdx
@@ -398,11 +402,12 @@ fun IjkPlayerScreen(
         var tick = 0
         var stallTicks = 0
         while (true) {
-            if (!isLive && isBuffering && !isPaused && !isSeeking && !dpadSeeking && streamUrl.isNotBlank()) {
+            val stallLimit = if (isLive) 18 else 22
+            if (isBuffering && !isPaused && !isSeeking && !dpadSeeking && streamUrl.isNotBlank()) {
                 stallTicks++
-                if (stallTicks >= 22) {
+                if (stallTicks >= stallLimit) {
                     stallTicks = 0
-                    tryAutoFailover("当前线路卡顿")
+                    tryAutoFailover(if (isLive) "当前直播源卡顿" else "当前线路卡顿")
                 }
             } else {
                 stallTicks = 0

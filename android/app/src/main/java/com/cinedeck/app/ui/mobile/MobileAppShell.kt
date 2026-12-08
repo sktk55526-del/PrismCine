@@ -53,6 +53,7 @@ import com.cinedeck.app.ui.theme.CineDeckColors
 import com.cinedeck.app.ui.theme.CinePosterImage
 import com.cinedeck.app.ui.theme.PosterImageLoader
 import com.cinedeck.app.ui.theme.darkroomButton
+import com.cinedeck.app.ui.theme.darkroomChip
 import com.cinedeck.app.ui.theme.darkroomPanel
 import com.cinedeck.app.update.AppUpdater
 import com.cinedeck.app.update.ReleaseUpdateInfo
@@ -401,27 +402,8 @@ fun MobileAppShell(
                             }
                         },
                         onPlayChannel = { groupChannels, idx ->
-                            val ch = groupChannels[idx]
-                            val liveEpisodes = groupChannels.mapIndexed { i, item ->
-                                UiEpisode(index = i + 1, title = item.name, streamUrl = item.streamUrl)
-                            }
-                            val liveMovie = UiMovie(
-                                id = "iptv_${ch.name}",
-                                siteKey = "iptv",
-                                siteName = "电视直播",
-                                title = ch.group,
-                                posterUrl = ch.logoUrl.orEmpty(),
-                                year = "LIVE",
-                                category = ch.group,
-                                quality = "直播",
-                                pingMs = 28,
-                                description = "电视直播频道",
-                                episodeCount = liveEpisodes.size,
-                                preloadedLines = listOf(
-                                    UiPlayLine("${ch.group} 直播线路", 28, true, liveEpisodes)
-                                )
-                            )
-                            onPlayMovie(liveMovie, idx + 1)
+                            val (liveMovie, targetEpIdx) = IptvRepository.buildLiveMovieWithBackupLines(groupChannels, idx)
+                            onPlayMovie(liveMovie, targetEpIdx)
                         }
                     )
 
@@ -1139,8 +1121,17 @@ private fun MobileDetailScreen(
         if (cross.isNotEmpty()) lines = cross
     }
 
+    var reverseEpisodes by remember(movie.id) { mutableStateOf(false) }
     val activeLine = lines.getOrNull(activeLineIdx) ?: lines.firstOrNull()
     val episodes = activeLine?.episodes ?: emptyList()
+    val latestEp = episodes.lastOrNull()
+    val hasMultipleEpisodes = episodes.size > 1 && latestEp != null
+    val displayedEpisodes = if (reverseEpisodes) episodes.asReversed() else episodes
+
+    fun orderedLinesForPlay(): List<UiPlayLine> {
+        if (activeLineIdx !in lines.indices) return lines
+        return listOf(lines[activeLineIdx]) + lines.filterIndexed { i, _ -> i != activeLineIdx }
+    }
 
     Column(
         modifier = Modifier
@@ -1187,19 +1178,57 @@ private fun MobileDetailScreen(
                 Text(movie.title, color = CineDeckColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text("${movie.year} · ${movie.category} · ${movie.quality}", color = Color(0xFFFFD166), fontSize = 12.sp)
                 Text(description.ifBlank { "暂无简介" }, color = CineDeckColors.TextSecondary, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                Box(
+                Row(
                     modifier = Modifier
-                        .padding(top = 4.dp)
-                        .height(38.dp)
-                        .darkroomButton(selected = true)
-                        .clickable {
-                            val target = movie.copy(preloadedLines = lines)
-                            onPlay(target, episodes.firstOrNull()?.index ?: 1)
-                        }
-                        .padding(horizontal = 20.dp),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("立即播放", color = CineDeckColors.DeepNight, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp)
+                            .darkroomButton(selected = true)
+                            .clickable {
+                                val target = movie.copy(preloadedLines = orderedLinesForPlay())
+                                onPlay(target, episodes.firstOrNull()?.index ?: 1)
+                            }
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val firstLabel = episodes.firstOrNull()?.title
+                        Text(
+                            if (hasMultipleEpisodes && !firstLabel.isNullOrBlank()) "▶ $firstLabel" else "▶ 立即播放",
+                            color = CineDeckColors.DeepNight,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (hasMultipleEpisodes && latestEp != null) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(38.dp)
+                                .darkroomChip(selected = true)
+                                .clickable {
+                                    val target = movie.copy(preloadedLines = orderedLinesForPlay())
+                                    onPlay(target, latestEp.index)
+                                }
+                                .padding(horizontal = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "最新 ${latestEp.title}",
+                                color = CineDeckColors.AccentGold,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1229,27 +1258,46 @@ private fun MobileDetailScreen(
         }
 
         // 选集网格
-        Text(
-            if (isLoading) "正在加载选集..." else "选集（共 ${episodes.size} 集）",
-            color = CineDeckColors.TextSecondary,
-            fontSize = 12.sp
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                if (isLoading) "正在加载选集..." else "选集（共 ${episodes.size} 集）",
+                color = CineDeckColors.TextSecondary,
+                fontSize = 12.sp
+            )
+            if (hasMultipleEpisodes) {
+                Box(
+                    modifier = Modifier
+                        .height(26.dp)
+                        .darkroomChip(selected = reverseEpisodes)
+                        .clickable { reverseEpisodes = !reverseEpisodes }
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        if (reverseEpisodes) "⇅ 正序" else "⇅ 倒序",
+                        color = if (reverseEpisodes) CineDeckColors.AccentGold else CineDeckColors.TextSecondary,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        }
         LazyVerticalGrid(
             columns = GridCells.Fixed(4),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.weight(1f)
         ) {
-            items(episodes) { ep ->
+            items(displayedEpisodes, key = { it.index }) { ep ->
                 Box(
                     modifier = Modifier
                         .height(38.dp)
                         .darkroomButton(false)
                         .clickable {
-                            val reordered = if (activeLineIdx in lines.indices) {
-                                listOf(lines[activeLineIdx]) + lines.filterIndexed { i, _ -> i != activeLineIdx }
-                            } else lines
-                            onPlay(movie.copy(preloadedLines = reordered), ep.index)
+                            onPlay(movie.copy(preloadedLines = orderedLinesForPlay()), ep.index)
                         }
                         .padding(horizontal = 6.dp),
                     contentAlignment = Alignment.Center

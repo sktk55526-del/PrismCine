@@ -24,6 +24,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
@@ -40,9 +42,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cinedeck.app.BuildConfig
@@ -144,6 +149,7 @@ fun TvAppShell(
     var selectedGroup by remember { mutableStateOf("全部") }
     // null 表示当前大类下的“全部”（展示该大类所有子分类汇总）；非 null 表示选了第二排具体子分类
     var selectedSubCategory by remember { mutableStateOf<UiCategory?>(null) }
+    var selectedYear by remember { mutableStateOf("全部年份") }
     var activeGroupSubIds by remember { mutableStateOf<List<String>>(emptyList()) }
     var configuredSites by remember { mutableStateOf(repo.getConfiguredSites()) }
     var activeSiteKey by remember { mutableStateOf(repo.activeSiteKey ?: configuredSites.firstOrNull()?.key) }
@@ -275,6 +281,7 @@ fun TvAppShell(
     fun reloadAllData() {
         selectedGroup = "全部"
         selectedSubCategory = null
+        selectedYear = "全部年份"
         libraryPage = 1
 
         // 1) 豆瓣热门榜独立并发出发（~0.4s 极速出首页海报）
@@ -579,32 +586,8 @@ fun TvAppShell(
                         }
                     },
                     onPlayChannel = { groupChannels, idx ->
-                        val ch = groupChannels[idx]
-                        val liveEpisodes = groupChannels.mapIndexed { i, item ->
-                            UiEpisode(index = i + 1, title = item.name, streamUrl = item.streamUrl)
-                        }
-                        val liveMovie = UiMovie(
-                            id = "iptv_${ch.name}",
-                            siteKey = "iptv",
-                            siteName = "电视直播",
-                            title = ch.group,
-                            posterUrl = ch.logoUrl.orEmpty(),
-                            year = "LIVE",
-                            category = ch.group,
-                            quality = "直播",
-                            pingMs = 28,
-                            description = "电视直播频道（清屏时按遥控器上下键直接换台）",
-                            episodeCount = liveEpisodes.size,
-                            preloadedLines = listOf(
-                                UiPlayLine(
-                                    name = "${ch.group} 直播线路",
-                                    pingMs = 28,
-                                    healthy = true,
-                                    episodes = liveEpisodes
-                                )
-                            )
-                        )
-                        onPlayMovie(liveMovie, idx + 1)
+                        val (liveMovie, targetEpIdx) = IptvRepository.buildLiveMovieWithBackupLines(groupChannels, idx)
+                        onPlayMovie(liveMovie, targetEpIdx)
                     }
                 )
 
@@ -612,6 +595,8 @@ fun TvAppShell(
                     categories = categories,
                     selectedGroup = selectedGroup,
                     selectedSubCategory = selectedSubCategory,
+                    selectedYear = selectedYear,
+                    onSelectYear = { selectedYear = it },
                     movies = libraryMovies,
                     isLoadingMore = isLoadingMore,
                     sites = configuredSites,
@@ -1377,6 +1362,8 @@ private fun TvLibraryContent(
     categories: List<UiCategory>,
     selectedGroup: String,
     selectedSubCategory: UiCategory?,
+    selectedYear: String,
+    onSelectYear: (String) -> Unit,
     movies: List<UiMovie>,
     isLoadingMore: Boolean,
     sites: List<com.cinedeck.app.bridge.UiSiteStatus> = emptyList(),
@@ -1414,7 +1401,6 @@ private fun TvLibraryContent(
         grouped[selectedGroup].orEmpty().filterNot { isGenericParentLabel(selectedGroup, it.name) }
     }
 
-    var selectedYear by remember { mutableStateOf("全部年份") }
     var densityIdx by remember { mutableIntStateOf(0) } // 0=标准 140dp, 1=大图 178dp, 2=紧凑 114dp
     val densityLabels = remember { listOf("标准海报", "大图护眼", "紧凑多列") }
     val cardMinWidths = remember { listOf(140.dp, 178.dp, 114.dp) }
@@ -1472,7 +1458,7 @@ private fun TvLibraryContent(
                 }
             }
             selectedYear != "全部年份" || selectedSubCategory != null || selectedGroup != "全部" -> {
-                selectedYear = "全部年份"
+                onSelectYear("全部年份")
                 if (selectedSubCategory != null || selectedGroup != "全部") {
                     onSelectGroup("全部", emptyList())
                 }
@@ -1572,7 +1558,7 @@ private fun TvLibraryContent(
                         Box(
                             modifier = Modifier
                                 .height(26.dp)
-                                .tvFocusClickable(shape = RoundedCornerShape(6.dp), focusScale = 1.0f) { selectedYear = yr }
+                                .tvFocusClickable(shape = RoundedCornerShape(6.dp), focusScale = 1.0f) { onSelectYear(yr) }
                                 .darkroomButton(selected = active)
                                 .padding(horizontal = 12.dp),
                             contentAlignment = Alignment.Center
@@ -1657,7 +1643,7 @@ private fun TvLibraryContent(
                         modifier = Modifier
                             .height(34.dp)
                             .tvFocusClickable(shape = RoundedCornerShape(6.dp), focusScale = 1.0f) {
-                                selectedYear = "全部年份"
+                                onSelectYear("全部年份")
                                 onSelectGroup("全部", emptyList())
                             }
                             .darkroomButton(selected = true)
@@ -1858,19 +1844,13 @@ private fun TvSearchContent(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedTextField(
+                TvClickToEditTextField(
                     value = query,
                     onValueChange = onQueryChange,
-                    placeholder = { Text("输入片名或左侧手机扫码打字搜片...", color = CineDeckColors.TextMuted, fontSize = 12.5.sp) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(6.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = CineDeckColors.TextPrimary,
-                        unfocusedTextColor = CineDeckColors.TextPrimary,
-                        focusedBorderColor = CineDeckColors.AccentAmber,
-                        unfocusedBorderColor = CineDeckColors.HairlineBorder,
-                        cursorColor = CineDeckColors.AccentGold
-                    ),
+                    placeholder = "输入片名或左侧手机扫码打字搜片...",
+                    placeholderFontSize = 12.5.sp,
+                    imeAction = ImeAction.Search,
+                    onImeSubmit = { onSubmitSearch(query) },
                     modifier = Modifier.weight(1f)
                 )
                 Box(
@@ -2003,7 +1983,11 @@ private fun TvDetailContent(
         isDiscoveringLines = false
     }
 
+    var reverseEpisodes by remember(movie.id) { mutableStateOf(false) }
     val currentEpisodes = lines.getOrNull(activeLineIdx)?.episodes ?: emptyList()
+    val latestEp = currentEpisodes.lastOrNull()
+    val hasMultipleEpisodes = currentEpisodes.size > 1 && latestEp != null
+    val displayedEpisodes = if (reverseEpisodes) currentEpisodes.asReversed() else currentEpisodes
 
     // 柯达 35mm 左右双栏胶片档案详情页（左 42% 影片档案卡 · 右 58% 聚合线路与 5 列选集矩阵）
     Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxSize()) {
@@ -2112,37 +2096,69 @@ private fun TvDetailContent(
                 }
             }
 
-            // 底部通栏主操作按钮
+            // 底部通栏等宽主操作按钮（单集电影 2 钮 / 多集剧番 3 钮等宽：播放 + 追最新 + 收藏）
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .weight(1.35f)
+                        .weight(1f)
                         .height(40.dp)
                         .tvFocusClickable(shape = RoundedCornerShape(6.dp)) { onPlay(selectedEp, orderedLinesForPlay()) }
                         .darkroomButton(selected = true)
-                        .padding(horizontal = 12.dp),
+                        .padding(horizontal = 8.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     val epLabel = currentEpisodes.find { it.index == selectedEp }?.title
                         ?: "第 ${selectedEp.toString().padStart(2, '0')} 集"
-                    Text("▶ 播放 $epLabel", color = CineDeckColors.DeepNight, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        if (hasMultipleEpisodes) "▶ $epLabel" else "▶ 播放 $epLabel",
+                        color = CineDeckColors.DeepNight,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (hasMultipleEpisodes && latestEp != null) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                            .tvFocusClickable(shape = RoundedCornerShape(6.dp)) {
+                                onSelectEp(latestEp.index)
+                                onPlay(latestEp.index, orderedLinesForPlay())
+                            }
+                            .darkroomChip(selected = true)
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            "最新 ${latestEp.title}",
+                            color = CineDeckColors.AccentGold,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 Box(
                     modifier = Modifier
-                        .weight(0.85f)
+                        .weight(1f)
                         .height(40.dp)
                         .tvFocusClickable(shape = RoundedCornerShape(6.dp)) { onToggleFavorite() }
                         .darkroomChip(selected = isFavorite)
-                        .padding(horizontal = 10.dp),
+                        .padding(horizontal = 8.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         if (isFavorite) "★ 已收藏" else "☆ 收藏",
                         color = if (isFavorite) CineDeckColors.AccentGold else CineDeckColors.TextPrimary,
-                        fontSize = 12.sp
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -2215,12 +2231,34 @@ private fun TvDetailContent(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("EPISODES · 选集矩阵", color = CineDeckColors.AccentGold, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                Text(
-                    if (isLoading) "正在拉取真实选集..." else "共 ${currentEpisodes.size} 集 · 点击直连播放",
-                    color = CineDeckColors.TextMuted,
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        if (isLoading) "正在拉取真实选集..." else "共 ${currentEpisodes.size} 集 · 点击直连播放",
+                        color = CineDeckColors.TextMuted,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    if (hasMultipleEpisodes) {
+                        Box(
+                            modifier = Modifier
+                                .height(26.dp)
+                                .tvFocusClickable(shape = RoundedCornerShape(5.dp)) { reverseEpisodes = !reverseEpisodes }
+                                .darkroomChip(selected = reverseEpisodes)
+                                .padding(horizontal = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                if (reverseEpisodes) "⇅ 正序" else "⇅ 倒序",
+                                color = if (reverseEpisodes) CineDeckColors.AccentGold else CineDeckColors.TextSecondary,
+                                fontSize = 10.5.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                    }
+                }
             }
 
             LazyVerticalGrid(
@@ -2230,7 +2268,7 @@ private fun TvDetailContent(
                 contentPadding = PaddingValues(4.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(currentEpisodes) { ep ->
+                items(displayedEpisodes, key = { it.index }) { ep ->
                     val isSelected = ep.index == selectedEp
                     Box(
                         modifier = Modifier
@@ -2632,19 +2670,12 @@ private fun TvLiveContent(
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                OutlinedTextField(
+                TvClickToEditTextField(
                     value = filterQuery,
                     onValueChange = { filterQuery = it },
-                    placeholder = { Text("输入关键词快速筛台...", color = CineDeckColors.TextMuted, fontSize = 11.sp) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(6.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = CineDeckColors.TextPrimary,
-                        unfocusedTextColor = CineDeckColors.TextPrimary,
-                        focusedBorderColor = CineDeckColors.AccentAmber,
-                        unfocusedBorderColor = CineDeckColors.HairlineBorder,
-                        cursorColor = CineDeckColors.AccentGold
-                    ),
+                    placeholder = "输入关键词快速筛台...",
+                    placeholderFontSize = 11.sp,
+                    imeAction = ImeAction.Done,
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -3250,19 +3281,12 @@ private fun TvSettingsContent(
                                 )
                             }
 
-                            OutlinedTextField(
+                            TvClickToEditTextField(
                                 value = dialogDraftUrl,
                                 onValueChange = { dialogDraftUrl = it },
-                                placeholder = { Text(dlgPlaceholder, color = CineDeckColors.TextMuted, fontSize = 11.sp) },
-                                singleLine = true,
-                                shape = RoundedCornerShape(6.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedTextColor = CineDeckColors.TextPrimary,
-                                    unfocusedTextColor = CineDeckColors.TextPrimary,
-                                    focusedBorderColor = CineDeckColors.AccentAmber,
-                                    unfocusedBorderColor = CineDeckColors.StrongBorder,
-                                    cursorColor = CineDeckColors.AccentGold
-                                ),
+                                placeholder = dlgPlaceholder,
+                                placeholderFontSize = 11.sp,
+                                imeAction = ImeAction.Done,
                                 modifier = Modifier.fillMaxWidth()
                             )
 
@@ -3346,5 +3370,118 @@ private fun TvSettingsContent(
                 }
             }
         }
+    }
+}
+
+/**
+ * TV 大屏专用“点击才呼出输入法”输入框：
+ * - 遥控器方向键路过时只显示焦点框，绝不自动弹出虚拟键盘遮挡屏幕；
+ * - 只有按「确认/OK」点击进入编辑态时，才真正聚焦 OutlinedTextField 并弹出输入法；
+ * - 按键盘完成/搜索或按返回键自动收起输入法并回到焦点框。
+ */
+@Composable
+private fun TvClickToEditTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    placeholderFontSize: TextUnit = 12.sp,
+    imeAction: ImeAction = ImeAction.Done,
+    onImeSubmit: (() -> Unit)? = null
+) {
+    var isEditing by remember { mutableStateOf(false) }
+    var restoreBoxFocus by remember { mutableStateOf(false) }
+    val boxFocusRequester = remember { FocusRequester() }
+    val inputFocusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val shape = RoundedCornerShape(6.dp)
+
+    if (!isEditing) {
+        LaunchedEffect(restoreBoxFocus) {
+            if (restoreBoxFocus) {
+                delay(30)
+                runCatching { boxFocusRequester.requestFocus() }
+                restoreBoxFocus = false
+            }
+        }
+        Row(
+            modifier = modifier
+                .height(50.dp)
+                .focusRequester(boxFocusRequester)
+                .tvFocusClickable(shape = shape, focusScale = 1.0f) { isEditing = true }
+                .clip(shape)
+                .background(CineDeckColors.DeepNight.copy(alpha = 0.65f))
+                .border(1.dp, CineDeckColors.HairlineBorder, shape)
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = value.ifBlank { placeholder },
+                color = if (value.isBlank()) CineDeckColors.TextMuted else CineDeckColors.TextPrimary,
+                fontSize = if (value.isBlank()) placeholderFontSize else 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = "按确认输入",
+                color = CineDeckColors.TextMuted.copy(alpha = 0.72f),
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace,
+                modifier = Modifier.padding(start = 8.dp)
+            )
+        }
+    } else {
+        var hasEverFocused by remember { mutableStateOf(false) }
+        BackHandler(enabled = true) {
+            keyboardController?.hide()
+            restoreBoxFocus = true
+            isEditing = false
+        }
+        LaunchedEffect(Unit) {
+            delay(40)
+            runCatching { inputFocusRequester.requestFocus() }
+            keyboardController?.show()
+        }
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            placeholder = { Text(placeholder, color = CineDeckColors.TextMuted, fontSize = placeholderFontSize) },
+            singleLine = true,
+            shape = shape,
+            keyboardOptions = KeyboardOptions(imeAction = imeAction),
+            keyboardActions = KeyboardActions(
+                onSearch = {
+                    keyboardController?.hide()
+                    restoreBoxFocus = true
+                    isEditing = false
+                    onImeSubmit?.invoke()
+                },
+                onDone = {
+                    keyboardController?.hide()
+                    restoreBoxFocus = true
+                    isEditing = false
+                    onImeSubmit?.invoke()
+                }
+            ),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = CineDeckColors.TextPrimary,
+                unfocusedTextColor = CineDeckColors.TextPrimary,
+                focusedBorderColor = CineDeckColors.AccentAmber,
+                unfocusedBorderColor = CineDeckColors.HairlineBorder,
+                cursorColor = CineDeckColors.AccentGold
+            ),
+            modifier = modifier
+                .focusRequester(inputFocusRequester)
+                .onFocusChanged { state ->
+                    if (state.isFocused) {
+                        hasEverFocused = true
+                    } else if (hasEverFocused) {
+                        keyboardController?.hide()
+                        isEditing = false
+                    }
+                }
+        )
     }
 }

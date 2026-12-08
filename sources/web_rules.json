@@ -1,47 +1,6 @@
 {
   "sites": [
     {
-      "key": "web_jsard_com",
-      "name": "JSARD影视·网页",
-      "type": 2,
-      "rule": {
-        "base_url": "https://www.jsard.com",
-        "pass_referer": true,
-        "categories": [
-          {
-            "id": "1",
-            "name": "电影",
-            "path": "/vodshow/1--------{pg}---.html"
-          },
-          {
-            "id": "2",
-            "name": "剧集",
-            "path": "/vodshow/2--------{pg}---.html"
-          },
-          {
-            "id": "3",
-            "name": "综艺",
-            "path": "/vodshow/3--------{pg}---.html"
-          },
-          {
-            "id": "4",
-            "name": "动漫",
-            "path": "/vodshow/4--------{pg}---.html"
-          }
-        ],
-        "home_path": "/",
-        "search_path": "/vodsearch.html?wd={wd}",
-        "item_selector": ".module-item, .module-poster-item",
-        "title_selector": ".module-poster-item-title, .module-item-title, a[title]",
-        "poster_selector": "img",
-        "link_selector": "a[href]",
-        "remarks_selector": ".module-item-note",
-        "detail_desc_selector": ".module-info-introduction-content, .show-desc",
-        "episode_group_selector": ".module-play-list-content, .module-play-list",
-        "episode_link_selector": "a[href]"
-      }
-    },
-    {
       "key": "web_yingxivod_com",
       "name": "影夕视频·网页",
       "type": 2,
@@ -79,6 +38,47 @@
         "remarks_selector": ".pic_text",
         "detail_desc_selector": ".content_desc",
         "episode_group_selector": ".content_playlist",
+        "episode_link_selector": "a[href]"
+      }
+    },
+    {
+      "key": "web_jsard_com",
+      "name": "JSARD影视·网页",
+      "type": 2,
+      "rule": {
+        "base_url": "https://www.jsard.com",
+        "pass_referer": true,
+        "categories": [
+          {
+            "id": "1",
+            "name": "电影",
+            "path": "/vodshow/1--------{pg}---.html"
+          },
+          {
+            "id": "2",
+            "name": "剧集",
+            "path": "/vodshow/2--------{pg}---.html"
+          },
+          {
+            "id": "3",
+            "name": "综艺",
+            "path": "/vodshow/3--------{pg}---.html"
+          },
+          {
+            "id": "4",
+            "name": "动漫",
+            "path": "/vodshow/4--------{pg}---.html"
+          }
+        ],
+        "home_path": "/",
+        "search_path": "/vodsearch.html?wd={wd}",
+        "item_selector": ".module-item, .module-poster-item",
+        "title_selector": ".module-poster-item-title, .module-item-title, a[title]",
+        "poster_selector": "img",
+        "link_selector": "a[href]",
+        "remarks_selector": ".module-item-note",
+        "detail_desc_selector": ".module-info-introduction-content, .show-desc",
+        "episode_group_selector": ".module-play-list-content, .module-play-list",
         "episode_link_selector": "a[href]"
       }
     },

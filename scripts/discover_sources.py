@@ -34,9 +34,16 @@ GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "").strip()
 
 NSFW_RE = re.compile(
     r"(色|伦理|福利|成人|18禁|黄色|涩|萝莉|丝袜|少妇|无码|有码|里番|写真|三级|擦边|两性|"
-    r"av|porn|xxx|18\+|sex|adult|hentai|jav|麻豆|杏吧|香蕉|草榴|91|丝瓜|榴莲|蜜桃|老鸭|色猫|色虎|森林|奥斯卡|乐播|美少女|精品成人|大象|辣椒|百万|番号|偷拍|自拍|国产传媒|"
+    r"探花|嫖娼|人妻|熟女|制服|巨乳|爆乳|美乳|嫩模|乱伦|淫妻|绿帽|网曝|中文字幕|日韩无码|日韩有码|3P|群P|女优|空姐|学生妹|"
+    r"lsbzy|yutu|bhziyuan|madou|caoliu|91porn|sebo|huangse|avzy|ddzy|lebo|"
+    r"porn|xxx|18\+|sex|adult|hentai|jav|麻豆|糖心|杏吧|香蕉|草榴|丝瓜|榴莲|蜜桃|老鸭|色猫|色虎|森林|奥斯卡|乐播|美少女|精品成人|大象|辣椒|百万|番号|偷拍|自拍|国产传媒|"
+    r"\b[A-Z]{2,6}-\d{3,4}\b|FC2-PPV|"
     r"q群|加群|试玩|体验新4k|正式版本|获取更多免费资源)",
     re.IGNORECASE,
+)
+
+MAINSTREAM_CAT_RE = re.compile(
+    r"(电影|动作片|喜剧片|爱情片|科幻片|恐怖片|剧情片|战争片|连续剧|国产剧|港台剧|欧美剧|日韩剧|电视剧|综艺|纪录片)"
 )
 
 # 全网公开聚合订阅入口（定期补充）
@@ -226,9 +233,15 @@ def probe_vod_site(site: dict) -> dict | None:
         cls = j.get("class") or []
         if not isinstance(lst, list) or len(lst) < 3 or not isinstance(cls, list) or len(cls) < 2:
             return None
-        # 检查片单里是否混杂大量成人标题
-        sample_titles = " ".join(str(x.get("vod_name", "")) + " " + str(x.get("type_name", "")) for x in lst[:10])
-        if len(NSFW_RE.findall(sample_titles)) >= 3:
+        # 严格检查分类和片名：必须有至少 2 个主流影视分类，且分类/片单绝不允许混杂成人违规内容
+        cls_names = [str(c.get("type_name", "")) for c in cls if isinstance(c, dict)]
+        cls_text = " ".join(cls_names)
+        if len(NSFW_RE.findall(cls_text)) >= 2:
+            return None
+        if sum(1 for c in cls_names if MAINSTREAM_CAT_RE.search(c)) < 2:
+            return None
+        sample_titles = " ".join(str(x.get("vod_name", "")) + " " + str(x.get("type_name", "")) for x in lst[:15])
+        if len(NSFW_RE.findall(sample_titles)) >= 2:
             return None
         host = urllib.parse.urlparse(api).netloc.lower()
         key = site.get("key") or re.sub(r"[^a-z0-9]+", "_", host).strip("_")[:24]

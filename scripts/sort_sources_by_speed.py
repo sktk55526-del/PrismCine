@@ -24,7 +24,14 @@ SSL_CTX.check_hostname = False
 SSL_CTX.verify_mode = ssl.CERT_NONE
 
 UA = "CineDeck/0.1 (Android; Rust)"
-SPAM_RE = re.compile(r"(q群|加群|试玩|体验新4k|正式版本|公众号|联系微信|获取更多免费资源|请加群)", re.IGNORECASE)
+SPAM_RE = re.compile(
+    r"(q群|加群|试玩|体验新4k|正式版本|公众号|联系微信|获取更多免费资源|请加群|"
+    r"lsbzy|yutu|bhziyuan|探花|嫖娼|丝袜|人妻|熟女|无码|有码|里番|伦理|三级|淫妻|绿帽|网曝|麻豆|糖心|国产传媒|日韩无码|日韩有码|巨乳|乱伦|3P|\b[A-Z]{2,6}-\d{3,4}\b)",
+    re.IGNORECASE,
+)
+MAINSTREAM_CAT_RE = re.compile(
+    r"(电影|动作片|喜剧片|爱情片|科幻片|恐怖片|剧情片|战争片|连续剧|国产剧|港台剧|欧美剧|日韩剧|电视剧|综艺|纪录片)"
+)
 
 
 def probe_api_site(api: str) -> int | None:
@@ -41,8 +48,11 @@ def probe_api_site(api: str) -> int | None:
             cls = j1.get("class") or []
             if len(cls) < 4:
                 return None
-            cls_text = " ".join(str(c.get("type_name", "")) for c in cls)
-            if SPAM_RE.search(cls_text):
+            cls_names = [str(c.get("type_name", "")) for c in cls if isinstance(c, dict)]
+            cls_text = " ".join(cls_names)
+            if len(SPAM_RE.findall(cls_text)) >= 2 or SPAM_RE.search(api):
+                return None
+            if sum(1 for c in cls_names if MAINSTREAM_CAT_RE.search(c)) < 2:
                 return None
     except Exception:
         return None

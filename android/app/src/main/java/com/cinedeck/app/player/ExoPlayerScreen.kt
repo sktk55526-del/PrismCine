@@ -228,6 +228,7 @@ fun ExoPlayerScreen(
             .build()
 
         val renderersFactory = DefaultRenderersFactory(context)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
 
         val mediaSourceFactory = DefaultMediaSourceFactory(httpFactory)

@@ -21,8 +21,8 @@ android {
         applicationId = "com.prismcine.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 19
-        versionName = "1.0.18"
+        versionCode = 20
+        versionName = "1.0.19"
 
         // 在此处填入你自己的私有 JSON 片源菜单地址，打包后即可实现“开箱即用”
         buildConfigField("String", "DEFAULT_SUBSCRIPTION_URL", "\"\"")
@@ -112,10 +112,11 @@ dependencies {
     // Rust UniFFI 所需 JNA 运行时
     implementation("net.java.dev.jna:jna:5.14.0@aar")
 
-    // Google 官方 Media3 ExoPlayer（电视盒子原色不偏色、0 卡顿默认主力内核）
-    implementation("androidx.media3:media3-exoplayer:1.4.1")
-    implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
-    implementation("androidx.media3:media3-ui:1.4.1")
+    // Google 官方 Media3 ExoPlayer 1.5.0 + Jellyfin FFmpeg 音频软解扩展（硬件视频流畅 + 全广电/港澳台音轨原生直解）
+    implementation("androidx.media3:media3-exoplayer:1.5.0")
+    implementation("androidx.media3:media3-exoplayer-hls:1.5.0")
+    implementation("androidx.media3:media3-ui:1.5.0")
+    implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.5.0+1")
 
     // 轻量 IJKPlayer 第二备用内核（专治国内非标直播源/老格式，相比 MPV 体积骤减 ~75MB）
     implementation("xyz.doikki.android.dkplayer:player-ijk:3.3.7")

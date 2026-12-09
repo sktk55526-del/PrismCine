@@ -36,7 +36,7 @@ NSFW_RE = re.compile(
     r"(adult|xxx|porn|sex|18\+|nsfw|hentai|erotic|playboy|brazzers|hustler|"
     r"成人|伦理|福利|情色|色情|三级|写真|私密|午夜|无码|有码|"
     r"ntd\s*tv|ntdtv|新唐人|大纪元|supreme\s*master|"
-    r"antiserver\.kuwo\.cn|music_|\.mp3(\?|$)|\.aac(\?|$)|\.swf(\?|$)|_audio\.m3u8|/audio/|r\.jdshipin\.com)",
+    r"antiserver\.kuwo\.cn|music_|\.mp3(\?|$)|\.aac(\?|$)|\.swf(\?|$)|_audio\.m3u8|/audio/|r\.jdshipin\.com|gd\.wsd\.gd\.cn:1698)",
     re.IGNORECASE,
 )
 
@@ -75,6 +75,20 @@ HKMT_FEEDS: list[tuple[str, bool, int]] = [
     ("https://raw.githubusercontent.com/Kimentanm/aptv/master/m3u/iptv.m3u", True, 140),
     ("https://raw.githubusercontent.com/CCSH/IPTV/main/live.txt", True, 140),
     ("https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv4/result.m3u", True, 140),
+    ("https://raw.githubusercontent.com/vbskycn/iptv/master/tv/iptv4.m3u", True, 140),
+    ("https://raw.githubusercontent.com/YueChan/Live/main/IPTV.m3u", True, 140),
+]
+
+# 高速实测港澳台种子流（每次依然经过真切片验活，不盲信，只确保优先进入测活池）
+CURATED_HKMT_SEEDS: list[dict] = [
+    {"name": "TVB翡翠台", "group": "港澳台频道", "logo": "https://live.fanmingming.cn/tv/翡翠台.png", "url": "https://cdn6.cc.cd/163189/fct"},
+    {"name": "无线新闻", "group": "港澳台频道", "logo": "https://gitee.com/suxuang/logo/raw/master/mylogo/无线新闻.png", "url": "https://h5cdn3.kylintv.tv/live/tvbnews_iphone.m3u8"},
+    {"name": "无线新闻", "group": "港澳台频道", "logo": "https://gitee.com/suxuang/logo/raw/master/mylogo/无线新闻.png", "url": "https://cdn6.cc.cd/163189/wxxwt"},
+    {"name": "无线新闻", "group": "港澳台频道", "logo": "https://gitee.com/suxuang/logo/raw/master/mylogo/无线新闻.png", "url": "http://128.14.206.166/pull-f5.flive.douyincdn.com/live/wxxw.flv"},
+    {"name": "ViuTV", "group": "港澳台频道", "logo": "https://gitee.com/suxuang/logo/raw/master/mylogo/ViuTV.png", "url": "http://128.14.206.166/pull-f5.flive.douyincdn.com/live/viu.flv"},
+    {"name": "凤凰中文", "group": "港澳台频道", "logo": "https://live.fanmingming.cn/tv/凤凰卫视中文台.png", "url": "https://cdn6.cc.cd/163189/fhzw"},
+    {"name": "凤凰资讯", "group": "港澳台频道", "logo": "https://live.fanmingming.cn/tv/凤凰卫视资讯台.png", "url": "https://cdn6.cc.cd/163189/fhzx"},
+    {"name": "凤凰香港", "group": "港澳台频道", "logo": "https://live.fanmingming.cn/tv/凤凰卫视香港台.png", "url": "https://cdn6.cc.cd/163189/fhhk"},
 ]
 
 # 全球权威开源 IPTV 分类/地区源 (iptv-org)
@@ -187,8 +201,8 @@ def probe_stream(ch: dict) -> dict | None:
     """
     u = ch["url"]
     is_core_hkmt = bool(CORE_HKMT_RE.search(ch.get("name", "")))
-    max_ms = 6000 if is_core_hkmt else 4000
-    min_kbps = 45.0 if is_core_hkmt else 120.0
+    max_ms = 5000 if is_core_hkmt else 4000
+    min_kbps = 100.0 if is_core_hkmt else 120.0
     t0 = time.time()
     try:
         req = urllib.request.Request(u, headers={"User-Agent": UA})
@@ -283,6 +297,10 @@ def main() -> int:
     # 2. 搜集港澳台 + 全球直播候选
     global_candidates: list[dict] = []
     seen_urls: set[str] = {c["url"] for c in cn_channels}
+    for seed in CURATED_HKMT_SEEDS:
+        if seed["url"] not in seen_urls:
+            seen_urls.add(seed["url"])
+            global_candidates.append(dict(seed))
 
     def fetch_hkmt(spec: tuple[str, bool, int]) -> list[dict]:
         url, need_filter, limit = spec
@@ -359,9 +377,9 @@ def main() -> int:
 
     print(f"[Global Candidates] Total unique global streams to live-probe: {len(global_candidates)}")
 
-    # 3. 并发真实验活全球频道（去死链、去地理封锁 403）
+    # 3. 并发真实验活全球频道（12 线程防止互相抢带宽导致误判慢速）
     live_global: list[dict] = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=30) as ex:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=12) as ex:
         for res in ex.map(probe_stream, global_candidates):
             if res:
                 live_global.append(res)
@@ -391,7 +409,7 @@ def main() -> int:
         print(f"  - {g}: {cnt} 台")
 
     # 4. 合并输出（防缩水：如果全球探活太少则保留旧 live_global.m3u）
-    if len(curated_global) < 30 and LIVE_GLOBAL_M3U.exists():
+    if len(curated_global) < 15 and LIVE_GLOBAL_M3U.exists():
         curated_global = parse_m3u(LIVE_GLOBAL_M3U.read_text(encoding="utf-8"))
         print(f"[Shrink Guard] Kept existing {len(curated_global)} global channels")
 

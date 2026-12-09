@@ -464,8 +464,8 @@ fun ExoPlayerScreen(
             bufferedSec = ((bufMs - posMs) / 1000.0).coerceAtLeast(0.0)
             isBuffering = exoPlayer.playbackState == Player.STATE_BUFFERING
 
-            // 1) 卡顿自动无感切最快线路：直播连续转圈 > 4.5s（18*250ms）、点播 > 5.5s（22*250ms）自动切换备用线
-            val stallLimit = if (isLive) 18 else 22
+            // 1) 卡顿自动无感切最快线路：直播连续转圈 > 4.5s（18*250ms）、点播 > 30s（120*250ms）自动切换备用线
+            val stallLimit = if (isLive) 18 else 120
             if (isBuffering && !isPaused && !isSeeking && !dpadSeeking && streamUrl.isNotBlank()) {
                 stallTicks++
                 if (stallTicks >= stallLimit) {

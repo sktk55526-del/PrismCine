@@ -61,6 +61,9 @@ import com.cinedeck.app.bridge.UiCategory
 import com.cinedeck.app.bridge.UiEpisode
 import com.cinedeck.app.bridge.UiMovie
 import com.cinedeck.app.bridge.UiPlayLine
+import com.cinedeck.app.bridge.WebDavClient
+import com.cinedeck.app.bridge.WebDavConfig
+import com.cinedeck.app.ui.common.WebDavCloudBrowser
 import com.cinedeck.app.ui.theme.CineDeckColors
 import com.cinedeck.app.ui.theme.CinePosterImage
 import com.cinedeck.app.ui.theme.KodakSprocketStrip
@@ -154,6 +157,8 @@ fun TvAppShell(
     var configuredSites by remember { mutableStateOf(repo.getConfiguredSites()) }
     var activeSiteKey by remember { mutableStateOf(repo.activeSiteKey ?: configuredSites.firstOrNull()?.key) }
     var showQuickSitePicker by remember { mutableStateOf(false) }
+    var showWebDavCloud by remember { mutableStateOf(false) }
+    var webDavVersion by remember { mutableIntStateOf(0) }
     var libraryMovies by remember { mutableStateOf<List<UiMovie>>(emptyList()) }
     var libraryPage by remember { mutableIntStateOf(1) }
     var hasMoreLibrary by remember { mutableStateOf(true) }
@@ -232,6 +237,12 @@ fun TvAppShell(
                         iptvChannels = IptvRepository.loadChannels(cmd.url, targetPreset)
                         iptvLoading = false
                     }
+                }
+                is RemoteCommand.PushWebDav -> {
+                    WebDavClient.saveConfig(context, WebDavConfig(cmd.url, cmd.user, cmd.pass))
+                    webDavVersion++
+                    navState.navigateTo(TvTab.Library)
+                    showWebDavCloud = true
                 }
                 else -> Unit
             }
@@ -478,6 +489,24 @@ fun TvAppShell(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        Row(
+                            modifier = Modifier
+                                .height(38.dp)
+                                .tvFocusClickable(shape = badgeShape) { showWebDavCloud = !showWebDavCloud }
+                                .clip(badgeShape)
+                                .background(if (showWebDavCloud) CineDeckColors.AccentAmber else CineDeckColors.FilmSurface)
+                                .border(1.dp, CineDeckColors.AccentAmber.copy(alpha = 0.65f), badgeShape)
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "4K 网盘",
+                                color = if (showWebDavCloud) CineDeckColors.DeepNight else CineDeckColors.AccentGold,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
 
@@ -591,7 +620,15 @@ fun TvAppShell(
                     }
                 )
 
-                TvTab.Library -> TvLibraryContent(
+                TvTab.Library -> if (showWebDavCloud) {
+                    WebDavCloudBrowser(
+                        isTv = true,
+                        lanRemoteUrl = repo.getLanRemoteUrl(),
+                        configVersion = webDavVersion,
+                        onPlayMovie = onPlayMovie,
+                        onClose = { showWebDavCloud = false }
+                    )
+                } else TvLibraryContent(
                     categories = categories,
                     selectedGroup = selectedGroup,
                     selectedSubCategory = selectedSubCategory,

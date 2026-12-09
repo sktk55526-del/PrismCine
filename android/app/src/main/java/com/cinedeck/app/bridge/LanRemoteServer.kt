@@ -17,6 +17,7 @@ sealed class RemoteCommand {
     data class PlayerAction(val action: String) : RemoteCommand() // toggle_pause, seek_fwd, seek_rew, next_ep, back
     data class PushSubscription(val url: String) : RemoteCommand()
     data class PushIptv(val url: String) : RemoteCommand()
+    data class PushWebDav(val url: String, val user: String, val pass: String) : RemoteCommand()
 }
 
 /**
@@ -88,6 +89,18 @@ object LanRemoteServer {
                         if (u.isNotEmpty()) _commands.tryEmit(RemoteCommand.PushIptv(u))
                         writeHttp(s, "text/plain; charset=utf-8", "已推送 IPTV 直播源到电视，正在自动更新...")
                     }
+                    path.startsWith("/api/webdav") -> {
+                        val qPart = path.substringAfter("?", "")
+                        val params = qPart.split("&").mapNotNull { kv ->
+                            val i = kv.indexOf('=')
+                            if (i > 0) kv.substring(0, i) to URLDecoder.decode(kv.substring(i + 1), "UTF-8") else null
+                        }.toMap()
+                        val u = params["u"].orEmpty().trim()
+                        val usr = params["user"].orEmpty().trim()
+                        val pwd = params["pass"].orEmpty()
+                        if (u.isNotEmpty()) _commands.tryEmit(RemoteCommand.PushWebDav(u, usr, pwd))
+                        writeHttp(s, "text/plain; charset=utf-8", "已推送 4K 网盘/Alist 配置到电视，正在自动连接...")
+                    }
                     else -> writeHttp(s, "text/html; charset=utf-8", MOBILE_HTML)
                 }
             }
@@ -156,6 +169,17 @@ object LanRemoteServer {
             </div>
           </div>
           <div class="card">
+            <h2>推送 WebDAV / Alist 4K 网盘片库</h2>
+            <div class="row">
+              <input id="wdUrl" placeholder="Alist 或 WebDAV 地址 (http://192.168.x.x:5244)" />
+            </div>
+            <div class="row">
+              <input id="wdUser" placeholder="用户名（公开免密可留空）" />
+              <input id="wdPass" type="password" placeholder="密码（可留空）" />
+              <button class="primary" onclick="pushWebDav()">连接 4K 库</button>
+            </div>
+          </div>
+          <div class="card">
             <h2>播放器无线控制</h2>
             <div class="grid">
               <button onclick="act('seek_rew')">⏪ -10s</button>
@@ -181,6 +205,14 @@ object LanRemoteServer {
               const v = document.getElementById('iptvUrl').value.trim();
               if(!v) return;
               fetch('/api/iptv?u='+encodeURIComponent(v)).then(r=>r.text()).then(t=>tip.textContent=t);
+            }
+            function pushWebDav(){
+              const u = document.getElementById('wdUrl').value.trim();
+              const user = document.getElementById('wdUser').value.trim();
+              const pass = document.getElementById('wdPass').value;
+              if(!u) return;
+              fetch('/api/webdav?u='+encodeURIComponent(u)+'&user='+encodeURIComponent(user)+'&pass='+encodeURIComponent(pass))
+                .then(r=>r.text()).then(t=>tip.textContent=t);
             }
             function nav(t){ fetch('/api/nav?tab='+t).then(()=>tip.textContent='已切换页面：'+t); }
             function act(a){ fetch('/api/player?act='+a).then(()=>tip.textContent='已发送指令：'+a); }

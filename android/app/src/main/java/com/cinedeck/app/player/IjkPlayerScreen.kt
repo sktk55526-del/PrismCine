@@ -402,7 +402,7 @@ fun IjkPlayerScreen(
         var tick = 0
         var stallTicks = 0
         while (true) {
-            val stallLimit = if (isLive) 18 else 22
+            val stallLimit = if (isLive) 18 else 120
             if (isBuffering && !isPaused && !isSeeking && !dpadSeeking && streamUrl.isNotBlank()) {
                 stallTicks++
                 if (stallTicks >= stallLimit) {

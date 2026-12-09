@@ -19,7 +19,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
@@ -117,22 +120,33 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // 保持主壳始终挂载在底层（不因进出播放器而重建），确保片库分类（如“动漫”）、年份、搜索与首页榜单 100% 保留不重置
-                if (isTv) {
-                    TvAppShell(
-                        repo = repo,
-                        deviceProfile = deviceProfile,
-                        navState = tvNavState,
-                        onPlayMovie = onPlay,
-                        onExitApp = { finish() },
-                        onHomeReady = { homeDataReady = true }
-                    )
-                } else {
-                    MobileAppShell(
-                        repo = repo,
-                        onPlayMovie = onPlay,
-                        onHomeReady = { homeDataReady = true }
-                    )
+                // 保持主壳始终挂载在底层（不因进出播放器而重建），确保片库分类（如“动漫”）、年份、搜索与首页榜单 100% 保留不重置；
+                // 播放时用 focusProperties 彻底锁死底层焦点入口，防止 TV 遥控器方向键穿透到底层隐藏按钮导致播放器选框消失
+                @OptIn(ExperimentalComposeUiApi::class)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .focusProperties {
+                            canFocus = playing == null
+                            enter = { if (playing != null) FocusRequester.Cancel else FocusRequester.Default }
+                        }
+                ) {
+                    if (isTv) {
+                        TvAppShell(
+                            repo = repo,
+                            deviceProfile = deviceProfile,
+                            navState = tvNavState,
+                            onPlayMovie = onPlay,
+                            onExitApp = { finish() },
+                            onHomeReady = { homeDataReady = true }
+                        )
+                    } else {
+                        MobileAppShell(
+                            repo = repo,
+                            onPlayMovie = onPlay,
+                            onHomeReady = { homeDataReady = true }
+                        )
+                    }
                 }
 
                 if (playing != null) {

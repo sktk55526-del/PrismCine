@@ -867,23 +867,25 @@ class CineDeckRepository(private val appContext: Context) {
                 }
             }.getOrDefault("")
             if (raw.contains("\"sites\"") && raw.contains("\"api\"")) {
-                val remoteCount = Regex("\"api\"\\s*:\\s*\"http").findAll(raw).count()
-                if (remoteCount > bestCount) {
+                val remoteCount = Regex("\"api\"\\s*:\\s*\"(?:http|webrule)").findAll(raw).count()
+                if (remoteCount >= 20) {
                     bestCount = remoteCount
                     bestRaw = raw
-                }
-                // 拿到不低于本地数量（且 >= 35）的新鲜源，直接采纳，无需再等慢镜像
-                if (remoteCount >= localCount && remoteCount >= 35) {
+                    // 优先采纳首个最新镜像（gh-proxy / raw），避免被旧 CDN 缓存里“数量更多但含脏源”的旧清单反向覆盖
                     break
                 }
             }
         }
-        if (bestRaw.isNotEmpty() && (bestCount >= localCount || bestCount >= 35)) {
+        if (bestRaw.isNotEmpty() && bestCount >= 20) {
             val count = runCatching {
                 eng.importSubscriptionJson(bestRaw).count { it.healthy }
             }.getOrDefault(0)
             if (count > 0) {
                 prefs.edit().putLong("last_cloud_source_sync_ms", now).apply()
+                val newSites = getConfiguredSites()
+                if (activeSiteKey != null && newSites.none { it.key == activeSiteKey }) {
+                    selectActiveSite(newSites.firstOrNull()?.key)
+                }
                 pageCache.clear()
                 detailCache.clear()
                 crossSiteLinesCache.clear()

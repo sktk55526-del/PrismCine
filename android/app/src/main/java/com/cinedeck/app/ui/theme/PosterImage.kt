@@ -3,6 +3,7 @@ package com.cinedeck.app.ui.theme
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -157,16 +158,19 @@ fun CinePosterImage(
 ) {
     if (url.isBlank()) return
     val context = LocalContext.current
-    AsyncImage(
-        model = ImageRequest.Builder(context)
+    val request = remember(url) {
+        ImageRequest.Builder(context)
             .data(url)
             .size(260, 390)
             .precision(Precision.INEXACT)
             .bitmapConfig(Bitmap.Config.RGB_565)
             .diskCachePolicy(CachePolicy.ENABLED)
             .memoryCachePolicy(CachePolicy.ENABLED)
-            .crossfade(80)
-            .build(),
+            .crossfade(false)
+            .build()
+    }
+    AsyncImage(
+        model = request,
         contentDescription = contentDescription,
         contentScale = ContentScale.Crop,
         modifier = modifier

@@ -16,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
@@ -61,9 +62,6 @@ import com.cinedeck.app.bridge.UiCategory
 import com.cinedeck.app.bridge.UiEpisode
 import com.cinedeck.app.bridge.UiMovie
 import com.cinedeck.app.bridge.UiPlayLine
-import com.cinedeck.app.bridge.WebDavClient
-import com.cinedeck.app.bridge.WebDavConfig
-import com.cinedeck.app.ui.common.WebDavCloudBrowser
 import com.cinedeck.app.ui.theme.CineDeckColors
 import com.cinedeck.app.ui.theme.CinePosterImage
 import com.cinedeck.app.ui.theme.KodakSprocketStrip
@@ -138,6 +136,7 @@ fun TvAppShell(
     repo: CineDeckRepository,
     deviceProfile: DeviceAdaptationProfile? = null,
     navState: TvNavState = remember { TvNavState() },
+    isPlayerOpen: Boolean = false,
     onPlayMovie: (UiMovie, Int) -> Unit,
     onExitApp: () -> Unit = {},
     onHomeReady: () -> Unit = {}
@@ -157,8 +156,6 @@ fun TvAppShell(
     var configuredSites by remember { mutableStateOf(repo.getConfiguredSites()) }
     var activeSiteKey by remember { mutableStateOf(repo.activeSiteKey ?: configuredSites.firstOrNull()?.key) }
     var showQuickSitePicker by remember { mutableStateOf(false) }
-    var showWebDavCloud by remember { mutableStateOf(false) }
-    var webDavVersion by remember { mutableIntStateOf(0) }
     var libraryMovies by remember { mutableStateOf<List<UiMovie>>(emptyList()) }
     var libraryPage by remember { mutableIntStateOf(1) }
     var hasMoreLibrary by remember { mutableStateOf(true) }
@@ -238,19 +235,13 @@ fun TvAppShell(
                         iptvLoading = false
                     }
                 }
-                is RemoteCommand.PushWebDav -> {
-                    WebDavClient.saveConfig(context, WebDavConfig(cmd.url, cmd.user, cmd.pass))
-                    webDavVersion++
-                    navState.navigateTo(TvTab.Library)
-                    showWebDavCloud = true
-                }
                 else -> Unit
             }
         }
     }
 
     // 遥控器返回键逐层回退：先关放大二维码弹窗 -> 详情 -> 上一页 -> 首页 -> 再按一次退出到桌面
-    BackHandler(enabled = true) {
+    BackHandler(enabled = !isPlayerOpen) {
         if (expandedQrUrl != null) {
             expandedQrUrl = null
         } else if (!navState.popBack()) {
@@ -489,24 +480,6 @@ fun TvAppShell(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Row(
-                            modifier = Modifier
-                                .height(38.dp)
-                                .tvFocusClickable(shape = badgeShape) { showWebDavCloud = !showWebDavCloud }
-                                .clip(badgeShape)
-                                .background(if (showWebDavCloud) CineDeckColors.AccentAmber else CineDeckColors.FilmSurface)
-                                .border(1.dp, CineDeckColors.AccentAmber.copy(alpha = 0.65f), badgeShape)
-                                .padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "4K 网盘",
-                                color = if (showWebDavCloud) CineDeckColors.DeepNight else CineDeckColors.AccentGold,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1
-                            )
-                        }
                     }
                 }
 
@@ -620,15 +593,7 @@ fun TvAppShell(
                     }
                 )
 
-                TvTab.Library -> if (showWebDavCloud) {
-                    WebDavCloudBrowser(
-                        isTv = true,
-                        lanRemoteUrl = repo.getLanRemoteUrl(),
-                        configVersion = webDavVersion,
-                        onPlayMovie = onPlayMovie,
-                        onClose = { showWebDavCloud = false }
-                    )
-                } else TvLibraryContent(
+                TvTab.Library -> TvLibraryContent(
                     categories = categories,
                     selectedGroup = selectedGroup,
                     selectedSubCategory = selectedSubCategory,
@@ -1579,12 +1544,8 @@ private fun TvLibraryContent(
             }
         }
 
-        // 年份快捷筛选条 + 第二排子分类（向下逛海报时自动丝滑折叠收起，回到顶部自动展开）
-        AnimatedVisibility(
-            visible = showFilterRows,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
-        ) {
+        // 筛选栏改为直接嵌入 LazyVerticalGrid 顶部表头（GridItemSpan），上下滚动自然滑走，彻底消除外部高度折叠造成的画面抖动
+        if (filteredMovies.isEmpty() && !isLoadingMore) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1608,8 +1569,6 @@ private fun TvLibraryContent(
                         }
                     }
                 }
-
-                // 第二排：默认选中「全部」（展示该大类全部片源），点具体子分类才细化筛选
                 if (selectedGroup != "全部" && visibleSubCategories.isNotEmpty()) {
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1652,9 +1611,6 @@ private fun TvLibraryContent(
                     }
                 }
             }
-        }
-
-        if (filteredMovies.isEmpty() && !isLoadingMore) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1697,8 +1653,75 @@ private fun TvLibraryContent(
             columns = GridCells.Adaptive(cardMinWidths[densityIdx]),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
         ) {
+            item(span = { GridItemSpan(maxLineSpan) }, key = "library_filter_header") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp)
+                    ) {
+                        items(yearOptions, key = { it }) { yr ->
+                            val active = yr == selectedYear
+                            Box(
+                                modifier = Modifier
+                                    .height(26.dp)
+                                    .tvFocusClickable(shape = RoundedCornerShape(6.dp), focusScale = 1.0f) { onSelectYear(yr) }
+                                    .darkroomButton(selected = active)
+                                    .padding(horizontal = 12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    yr,
+                                    color = if (active) CineDeckColors.DeepNight else CineDeckColors.TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    }
+                    if (selectedGroup != "全部" && visibleSubCategories.isNotEmpty()) {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp)
+                        ) {
+                            item(key = "all_sub") {
+                                val allSubActive = selectedSubCategory == null
+                                Box(
+                                    modifier = Modifier
+                                        .height(28.dp)
+                                        .tvFocusClickable(shape = RoundedCornerShape(6.dp), focusScale = 1.0f) { onSelectSubCategory(null) }
+                                        .darkroomButton(selected = allSubActive)
+                                        .padding(horizontal = 12.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        "全部$selectedGroup",
+                                        color = if (allSubActive) CineDeckColors.DeepNight else CineDeckColors.TextSecondary,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                            items(visibleSubCategories, key = { it.id ?: it.name }) { sub ->
+                                val active = sub.id == selectedSubCategory?.id
+                                Box(
+                                    modifier = Modifier
+                                        .height(28.dp)
+                                        .tvFocusClickable(shape = RoundedCornerShape(6.dp), focusScale = 1.0f) { onSelectSubCategory(sub) }
+                                        .darkroomButton(selected = active)
+                                        .padding(horizontal = 12.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        sub.name,
+                                        color = if (active) CineDeckColors.DeepNight else CineDeckColors.TextSecondary,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             itemsIndexed(
                 items = filteredMovies,
                 key = { idx, item -> "${item.siteKey}_${item.id}_$idx" }

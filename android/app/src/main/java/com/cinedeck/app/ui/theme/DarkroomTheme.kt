@@ -156,19 +156,22 @@ fun Modifier.tvFocusClickable(
 ): Modifier {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isFocused) focusScale else 1f,
-        animationSpec = tween(durationMillis = 110),
-        label = "tvFocusScale"
-    )
+    val useScale = focusScale != 1f
+    val scale = if (useScale) {
+        animateFloatAsState(
+            targetValue = if (isFocused) focusScale else 1f,
+            animationSpec = tween(durationMillis = 100),
+            label = "tvFocusScale"
+        ).value
+    } else 1f
 
     LaunchedEffect(isFocused) {
         if (isFocused) onFocused?.invoke()
     }
 
     return this
-        .zIndex(if (isFocused) 2f else 0f)
-        .scale(scale)
+        .then(if (isFocused) Modifier.zIndex(2f) else Modifier)
+        .then(if (useScale) Modifier.scale(scale) else Modifier)
         .drawWithContent {
             drawContent()
             if (isFocused) {

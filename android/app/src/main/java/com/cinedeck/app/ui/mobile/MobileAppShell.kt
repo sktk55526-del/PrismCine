@@ -49,7 +49,6 @@ import com.cinedeck.app.bridge.UiEpisode
 import com.cinedeck.app.bridge.UiMovie
 import com.cinedeck.app.bridge.UiPlayLine
 import com.cinedeck.app.bridge.UiSiteStatus
-import com.cinedeck.app.ui.common.WebDavCloudBrowser
 import com.cinedeck.app.ui.theme.CineDeckColors
 import com.cinedeck.app.ui.theme.CinePosterImage
 import com.cinedeck.app.ui.theme.PosterImageLoader
@@ -87,6 +86,7 @@ private enum class ProfileSubTab(val label: String) {
 @Composable
 fun MobileAppShell(
     repo: CineDeckRepository,
+    isPlayerOpen: Boolean = false,
     onPlayMovie: (UiMovie, Int) -> Unit,
     onHomeReady: () -> Unit = {}
 ) {
@@ -96,7 +96,6 @@ fun MobileAppShell(
     var activeTab by remember { mutableStateOf(MobileTab.Home) }
     var profileSubTab by remember { mutableStateOf(ProfileSubTab.History) }
     var detailMovie by remember { mutableStateOf<UiMovie?>(null) }
-    var showWebDavCloud by remember { mutableStateOf(false) }
 
     // 首页数据（豆瓣热门榜单 + 站内最新）
     var homeBoard by remember { mutableStateOf("豆瓣热门") }
@@ -235,7 +234,7 @@ fun MobileAppShell(
     }
 
     // 返回键：先退出详情页 -> 非首页回到首页
-    BackHandler(enabled = detailMovie != null || activeTab != MobileTab.Home) {
+    BackHandler(enabled = !isPlayerOpen && (detailMovie != null || activeTab != MobileTab.Home)) {
         if (detailMovie != null) {
             detailMovie = null
             scope.launch {
@@ -292,13 +291,7 @@ fun MobileAppShell(
                         onQuickPlay = { onPlayMovie(it, 1) }
                     )
 
-                    MobileTab.Library -> if (showWebDavCloud) {
-                        WebDavCloudBrowser(
-                            isTv = false,
-                            onPlayMovie = onPlayMovie,
-                            onClose = { showWebDavCloud = false }
-                        )
-                    } else {
+                    MobileTab.Library -> {
                         val subCatsForGroup = remember(categories, selectedGroup) {
                             if (selectedGroup == "全部") emptyList()
                             else categories.filter { c ->
@@ -367,7 +360,6 @@ fun MobileAppShell(
                                 }
                             },
                             onSelectYear = { selectedYear = it },
-                            onOpenWebDav = { showWebDavCloud = true },
                             onLoadMore = {
                                 if (!isLoadingMore) {
                                     scope.launch {
@@ -702,7 +694,6 @@ private fun MobileLibraryContent(
     onSelectGroup: (String) -> Unit,
     onSelectSubCategory: (String?) -> Unit,
     onSelectYear: (String) -> Unit,
-    onOpenWebDav: () -> Unit = {},
     onLoadMore: () -> Unit,
     onOpenDetail: (UiMovie) -> Unit,
     onBackToHome: () -> Unit = {}
@@ -735,27 +726,15 @@ private fun MobileLibraryContent(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize().padding(top = 10.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("全部片库", color = CineDeckColors.TextPrimary, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .height(30.dp)
-                        .darkroomChip(selected = true)
-                        .clickable { onOpenWebDav() }
-                        .padding(horizontal = 10.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("4K 网盘", color = CineDeckColors.AccentGold, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                }
-                Box(
-                    modifier = Modifier
-                        .height(30.dp)
-                        .darkroomButton(false)
-                        .clickable { showSitePicker = true }
-                        .padding(horizontal = 12.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("⇄ $activeSiteName", color = Color(0xFFFFD166), fontSize = 11.sp, maxLines = 1)
-                }
+            Box(
+                modifier = Modifier
+                    .height(30.dp)
+                    .darkroomButton(false)
+                    .clickable { showSitePicker = true }
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("⇄ $activeSiteName", color = Color(0xFFFFD166), fontSize = 11.sp, maxLines = 1)
             }
         }
         if (showSitePicker) {

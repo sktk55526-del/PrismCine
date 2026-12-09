@@ -36,7 +36,7 @@ NSFW_RE = re.compile(
     r"(adult|xxx|porn|sex|18\+|nsfw|hentai|erotic|playboy|brazzers|hustler|"
     r"成人|伦理|福利|情色|色情|三级|写真|私密|午夜|无码|有码|"
     r"ntd\s*tv|ntdtv|新唐人|大纪元|supreme\s*master|"
-    r"antiserver\.kuwo\.cn|music_|\.mp3(\?|$)|\.aac(\?|$)|r\.jdshipin\.com)",
+    r"antiserver\.kuwo\.cn|music_|\.mp3(\?|$)|\.aac(\?|$)|\.swf(\?|$)|_audio\.m3u8|/audio/|r\.jdshipin\.com)",
     re.IGNORECASE,
 )
 
@@ -56,6 +56,12 @@ HKMT_RE = re.compile(
     re.IGNORECASE,
 )
 
+# 核心高频港澳台台名（允许跨洋测速门槛略宽，避免 GitHub 美国节点误杀广东/香港优质中转源）
+CORE_HKMT_RE = re.compile(
+    r"(翡翠|明珠|tvb|viutv|hoy|无线新闻|港台电视|凤凰|澳视|澳门|东森|三立|中天|民视|纬来|tvbs)",
+    re.IGNORECASE,
+)
+
 # 港澳台专属与综合上游源（全量测活后写入 live_hkmt.m3u，并合并入 live_global.m3u / live.m3u）
 HKMT_FEEDS: list[tuple[str, bool, int]] = [
     # (URL, 是否需要用 HKMT_RE 过滤, 最多抽样数)
@@ -64,9 +70,11 @@ HKMT_FEEDS: list[tuple[str, bool, int]] = [
     ("https://iptv-org.github.io/iptv/countries/hk.m3u", False, 80),
     ("https://iptv-org.github.io/iptv/countries/mo.m3u", False, 40),
     ("https://iptv-org.github.io/iptv/countries/tw.m3u", False, 100),
-    ("https://raw.githubusercontent.com/suxuang/myIPTV/main/ipv4.m3u", True, 120),
-    ("https://raw.githubusercontent.com/YanG-1989/m3u/main/Gather.m3u", True, 120),
-    ("https://raw.githubusercontent.com/Kimentanm/aptv/master/m3u/iptv.m3u", True, 120),
+    ("https://raw.githubusercontent.com/suxuang/myIPTV/main/ipv4.m3u", True, 140),
+    ("https://raw.githubusercontent.com/YanG-1989/m3u/main/Gather.m3u", True, 140),
+    ("https://raw.githubusercontent.com/Kimentanm/aptv/master/m3u/iptv.m3u", True, 140),
+    ("https://raw.githubusercontent.com/CCSH/IPTV/main/live.txt", True, 140),
+    ("https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv4/result.m3u", True, 140),
 ]
 
 # 全球权威开源 IPTV 分类/地区源 (iptv-org)
@@ -178,10 +186,13 @@ def probe_stream(ch: dict) -> dict | None:
     3. 首包+首片总耗时 ≤4.0s，确保点开即播不卡顿。
     """
     u = ch["url"]
+    is_core_hkmt = bool(CORE_HKMT_RE.search(ch.get("name", "")))
+    max_ms = 6000 if is_core_hkmt else 4000
+    min_kbps = 45.0 if is_core_hkmt else 120.0
     t0 = time.time()
     try:
         req = urllib.request.Request(u, headers={"User-Agent": UA})
-        with urllib.request.urlopen(req, timeout=4.5, context=SSL_CTX) as r:
+        with urllib.request.urlopen(req, timeout=5.5 if is_core_hkmt else 4.5, context=SSL_CTX) as r:
             if r.status != 200:
                 return None
             final_url = r.geturl()
@@ -200,7 +211,7 @@ def probe_stream(ch: dict) -> dict | None:
                 seg_url = urllib.parse.urljoin(final_url, seg_lines[0])
                 if ".m3u8" in seg_url.lower() and "#EXT-X-STREAM-INF" in text:
                     req2 = urllib.request.Request(seg_url, headers={"User-Agent": UA})
-                    with urllib.request.urlopen(req2, timeout=4.5, context=SSL_CTX) as r2:
+                    with urllib.request.urlopen(req2, timeout=5.0, context=SSL_CTX) as r2:
                         if r2.status != 200:
                             return None
                         sub_final = r2.geturl()
@@ -211,7 +222,7 @@ def probe_stream(ch: dict) -> dict | None:
                         seg_url = urllib.parse.urljoin(sub_final, sub_lines[0])
                 t_seg = time.time()
                 req_s = urllib.request.Request(seg_url, headers={"User-Agent": UA})
-                with urllib.request.urlopen(req_s, timeout=4.5, context=SSL_CTX) as rs:
+                with urllib.request.urlopen(req_s, timeout=5.0, context=SSL_CTX) as rs:
                     if rs.status != 200:
                         return None
                     seg_bytes = rs.read(131072)
@@ -220,7 +231,7 @@ def probe_stream(ch: dict) -> dict | None:
                     seg_dt = max(time.time() - t_seg, 0.01)
                     kbps = (len(seg_bytes) / 1024.0) / seg_dt
                     ms = int((time.time() - t0) * 1000)
-                    if ms > 4000 or kbps < 120.0:
+                    if ms > max_ms or kbps < min_kbps:
                         return None
             else:
                 more = r.read(98304)
@@ -228,7 +239,7 @@ def probe_stream(ch: dict) -> dict | None:
                 dt = max(time.time() - t0, 0.01)
                 kbps = (total_bytes / 1024.0) / dt
                 ms = int(dt * 1000)
-                if total_bytes < 4096 or ms > 4000 or kbps < 120.0:
+                if total_bytes < 4096 or ms > max_ms or kbps < min_kbps:
                     return None
 
             out = dict(ch)

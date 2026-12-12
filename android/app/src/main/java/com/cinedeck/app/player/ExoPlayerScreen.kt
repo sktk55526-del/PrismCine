@@ -23,11 +23,14 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -136,6 +140,7 @@ private fun exoFormatSpeed(bytesPerSec: Double): String {
  * - 完整支持全网 15 站无缝切源、M3U8 去广告、断点续播、按剧跳片头片尾、在线弹幕、外挂字幕与遥控器进度条
  */
 @OptIn(UnstableApi::class)
+@kotlin.OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun ExoPlayerScreen(
     movie: UiMovie,
@@ -199,6 +204,7 @@ fun ExoPlayerScreen(
     var showEpisodeDrawer by remember { mutableStateOf(false) }
     var showToolsDrawer by remember { mutableStateOf(false) }
     var showControls by remember { mutableStateOf(true) }
+    var lastControlActivityTick by remember { mutableIntStateOf(0) }
 
     var positionSec by remember { mutableDoubleStateOf(0.0) }
     var durationSec by remember { mutableDoubleStateOf(0.0) }
@@ -229,6 +235,7 @@ fun ExoPlayerScreen(
     val sliderInteractionSource = remember { MutableInteractionSource() }
     val isSliderFocused by sliderInteractionSource.collectIsFocusedAsState()
     val seekFocusRequester = remember { FocusRequester() }
+    val backBtnFocusRequester = remember { FocusRequester() }
     val cleanScreenFocusRequester = remember { FocusRequester() }
 
         val httpFactory = remember {
@@ -393,6 +400,14 @@ fun ExoPlayerScreen(
             runCatching { seekFocusRequester.requestFocus() }
         } else if (!showControls) {
             runCatching { cleanScreenFocusRequester.requestFocus() }
+        }
+    }
+
+    // 播放中无操作 6 秒自动隐藏播控栏（暂停、拖动进度或打开任意抽屉时不自动隐藏）
+    LaunchedEffect(showControls, isPaused, showSourceDrawer, showEpisodeDrawer, showToolsDrawer, isSeeking, dpadSeeking, lastControlActivityTick) {
+        if (showControls && !isPaused && !showSourceDrawer && !showEpisodeDrawer && !showToolsDrawer && !isSeeking && !dpadSeeking) {
+            delay(6_000L)
+            showControls = false
         }
     }
 
@@ -690,6 +705,12 @@ fun ExoPlayerScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .onPreviewKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyDown && showControls) {
+                    lastControlActivityTick++
+                }
+                false
+            }
             .onSizeChanged {
                 playerWidthPx = it.width.coerceAtLeast(1)
                 playerHeightPx = it.height.coerceAtLeast(1)
@@ -1074,6 +1095,8 @@ fun ExoPlayerScreen(
                     Box(
                         modifier = Modifier
                             .size(34.dp)
+                            .focusRequester(backBtnFocusRequester)
+                            .focusProperties { down = seekFocusRequester }
                             .tvFocusClickable(shape = RoundedCornerShape(6.dp)) {
                                 if (!isLive) onSaveProgress(currentEpIdx, positionSec.toLong(), durationSec.toLong())
                                 onBack()
@@ -1195,14 +1218,21 @@ fun ExoPlayerScreen(
                 Box(modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
                     when (drawerTab) {
                         0 -> {
+                            val targetFocusIdx = epList.indexOfFirst { it.index == currentEpIdx }.takeIf { it >= 0 } ?: 0
+                            val epGridState = rememberLazyGridState(initialFirstVisibleItemIndex = (targetFocusIdx - 3).coerceAtLeast(0))
+                            LaunchedEffect(drawerTab, targetFocusIdx) {
+                                epGridState.scrollToItem((targetFocusIdx - 3).coerceAtLeast(0))
+                                delay(40)
+                                runCatching { drawerContentFocus.requestFocus() }
+                            }
                             LazyVerticalGrid(
+                                state = epGridState,
                                 columns = GridCells.Fixed(if (isLive) 2 else 3),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                 contentPadding = PaddingValues(2.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                val targetFocusIdx = epList.indexOfFirst { it.index == currentEpIdx }.takeIf { it >= 0 } ?: 0
                                 itemsIndexed(epList) { idx, ep ->
                                     val selected = ep.index == currentEpIdx
                                     val cellShape = RoundedCornerShape(6.dp)
@@ -1238,7 +1268,15 @@ fun ExoPlayerScreen(
                             }
                         }
                         1 -> {
+                            val safeLineIdx = activeLineIdx.coerceIn(0, (allLines.size - 1).coerceAtLeast(0))
+                            val lineListState = rememberLazyListState(initialFirstVisibleItemIndex = (safeLineIdx - 1).coerceAtLeast(0))
+                            LaunchedEffect(drawerTab, safeLineIdx) {
+                                lineListState.scrollToItem((safeLineIdx - 1).coerceAtLeast(0))
+                                delay(40)
+                                runCatching { drawerContentFocus.requestFocus() }
+                            }
                             LazyColumn(
+                                state = lineListState,
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                 contentPadding = PaddingValues(2.dp),
                                 modifier = Modifier.fillMaxWidth()
@@ -1371,21 +1409,43 @@ fun ExoPlayerScreen(
                                         contentAlignment = Alignment.Center
                                     ) { Text("设当前为片尾", color = CineDeckColors.TextPrimary, fontSize = 11.sp) }
                                 }
-                                OutlinedTextField(
-                                    value = customSubUrl,
-                                    onValueChange = { customSubUrl = it },
-                                    placeholder = { Text("外挂字幕 URL (.srt/.ass/.vtt)", color = CineDeckColors.TextMuted, fontSize = 10.5.sp) },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(6.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedTextColor = CineDeckColors.TextPrimary,
-                                        unfocusedTextColor = CineDeckColors.TextPrimary,
-                                        focusedBorderColor = CineDeckColors.AccentAmber,
-                                        unfocusedBorderColor = CineDeckColors.HairlineBorder,
-                                        cursorColor = CineDeckColors.AccentGold
-                                    ),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
+                                var editingSubUrl by remember(showToolsDrawer) { mutableStateOf(false) }
+                                if (!editingSubUrl) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(36.dp)
+                                            .tvFocusClickable(shape = RoundedCornerShape(6.dp)) { editingSubUrl = true }
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(Color(0x6614110F))
+                                            .border(1.dp, CineDeckColors.HairlineBorder, RoundedCornerShape(6.dp))
+                                            .padding(horizontal = 10.dp),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        Text(
+                                            text = customSubUrl.ifBlank { "外挂字幕 URL（按 OK 输入 .srt/.ass）" },
+                                            color = if (customSubUrl.isBlank()) CineDeckColors.TextMuted else CineDeckColors.TextPrimary,
+                                            fontSize = 10.5.sp,
+                                            maxLines = 1
+                                        )
+                                    }
+                                } else {
+                                    OutlinedTextField(
+                                        value = customSubUrl,
+                                        onValueChange = { customSubUrl = it },
+                                        placeholder = { Text("输入外挂字幕 URL (.srt/.ass/.vtt)", color = CineDeckColors.TextMuted, fontSize = 10.5.sp) },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(6.dp),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedTextColor = CineDeckColors.TextPrimary,
+                                            unfocusedTextColor = CineDeckColors.TextPrimary,
+                                            focusedBorderColor = CineDeckColors.AccentAmber,
+                                            unfocusedBorderColor = CineDeckColors.HairlineBorder,
+                                            cursorColor = CineDeckColors.AccentGold
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
                                 Box(
                                     modifier = Modifier.fillMaxWidth().height(34.dp).tvFocusClickable(shape = RoundedCornerShape(6.dp)) {
                                         val u = customSubUrl.trim()
@@ -1525,10 +1585,14 @@ fun ExoPlayerScreen(
                     }
                 }
 
-                // 底部一排控制胶囊（⏸ 暂停 · ⏭ 下一集 · 1.0x 倍速 · 画面 · 跳过片头 · 切换线路 · 音轨/音量）
+                // 底部一排控制胶囊（可横向滚动避免小屏裁切 + 显式上下左右焦点边界，焦点绝不丢失）
                 val epList = currentLine?.episodes ?: emptyList()
+                val anyDrawerOpen = showEpisodeDrawer || showSourceDrawer || showToolsDrawer
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1537,6 +1601,11 @@ fun ExoPlayerScreen(
                         modifier = Modifier
                             .height(34.dp)
                             .focusRequester(seekFocusRequester)
+                            .focusProperties {
+                                left = FocusRequester.Cancel
+                                down = FocusRequester.Cancel
+                                if (!anyDrawerOpen) up = backBtnFocusRequester
+                            }
                             .tvFocusClickable(shape = pillShape) {
                                 isPaused = !isPaused
                                 exoPlayer.playWhenReady = !isPaused
@@ -1564,6 +1633,10 @@ fun ExoPlayerScreen(
                         Box(
                             modifier = Modifier
                                 .height(34.dp)
+                                .focusProperties {
+                                    down = FocusRequester.Cancel
+                                    if (!anyDrawerOpen) up = backBtnFocusRequester
+                                }
                                 .tvFocusClickable(shape = pillShape) { switchToNextEpisode(false) }
                                 .clip(pillShape)
                                 .background(Color(0xCC241F1B))
@@ -1589,6 +1662,10 @@ fun ExoPlayerScreen(
                         Box(
                             modifier = Modifier
                                 .height(34.dp)
+                                .focusProperties {
+                                    down = FocusRequester.Cancel
+                                    if (!anyDrawerOpen) up = backBtnFocusRequester
+                                }
                                 .tvFocusClickable(shape = pillShape) {
                                     speedIdx = (speedIdx + 1) % speeds.size
                                     exoPlayer.playbackParameters = PlaybackParameters(speeds[speedIdx])
@@ -1603,6 +1680,10 @@ fun ExoPlayerScreen(
                     Box(
                         modifier = Modifier
                             .height(34.dp)
+                            .focusProperties {
+                                down = FocusRequester.Cancel
+                                if (!anyDrawerOpen) up = backBtnFocusRequester
+                            }
                             .tvFocusClickable(shape = pillShape) {
                                 aspectIdx = (aspectIdx + 1) % aspectLabels.size
                                 toastMessage = "画面比例：${aspectLabels[aspectIdx]}"
@@ -1617,6 +1698,10 @@ fun ExoPlayerScreen(
                         Box(
                             modifier = Modifier
                                 .height(34.dp)
+                                .focusProperties {
+                                    down = FocusRequester.Cancel
+                                    if (!anyDrawerOpen) up = backBtnFocusRequester
+                                }
                                 .tvFocusClickable(shape = pillShape) {
                                     exoPlayer.seekTo(exoPlayer.currentPosition + skipIntroSec * 1000L)
                                     toastMessage = "已快进 ${skipIntroSec} 秒跳过片头"
@@ -1632,6 +1717,10 @@ fun ExoPlayerScreen(
                         Box(
                             modifier = Modifier
                                 .height(34.dp)
+                                .focusProperties {
+                                    down = FocusRequester.Cancel
+                                    if (!anyDrawerOpen) up = backBtnFocusRequester
+                                }
                                 .tvFocusClickable(shape = pillShape) {
                                     val next = !showEpisodeDrawer
                                     showSourceDrawer = false; showToolsDrawer = false; showEpisodeDrawer = next
@@ -1646,6 +1735,11 @@ fun ExoPlayerScreen(
                     Box(
                         modifier = Modifier
                             .height(34.dp)
+                            .focusProperties {
+                                down = FocusRequester.Cancel
+                                if (isLive) right = FocusRequester.Cancel
+                                if (!anyDrawerOpen) up = backBtnFocusRequester
+                            }
                             .tvFocusClickable(shape = pillShape) {
                                 val next = !showSourceDrawer
                                 showEpisodeDrawer = false; showToolsDrawer = false; showSourceDrawer = next
@@ -1660,6 +1754,11 @@ fun ExoPlayerScreen(
                         Box(
                             modifier = Modifier
                                 .height(34.dp)
+                                .focusProperties {
+                                    down = FocusRequester.Cancel
+                                    right = FocusRequester.Cancel
+                                    if (!anyDrawerOpen) up = backBtnFocusRequester
+                                }
                                 .tvFocusClickable(shape = pillShape) {
                                     val next = !showToolsDrawer
                                     showEpisodeDrawer = false; showSourceDrawer = false; showToolsDrawer = next

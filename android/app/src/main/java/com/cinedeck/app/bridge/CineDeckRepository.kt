@@ -612,7 +612,7 @@ class CineDeckRepository(private val appContext: Context) {
     suspend fun loadWatchHistory(): List<UiMovie> = withContext(Dispatchers.IO) {
         val eng = engine ?: return@withContext emptyList()
         runCatching {
-            eng.getWatchHistory(20u).mapIndexed { idx, h ->
+            eng.getWatchHistory(20u).filter { it.siteKey != "iptv" }.mapIndexed { idx, h ->
                 UiMovie(
                     id = h.movieId,
                     siteKey = h.siteKey,
@@ -797,6 +797,7 @@ class CineDeckRepository(private val appContext: Context) {
     }
 
     fun recordPlayStart(movie: UiMovie, episodeIndex: Int) {
+        if (movie.siteKey == "iptv") return
         val saved = getSavedProgressSec(movie, episodeIndex)
         saveWatchProgress(movie, episodeIndex, saved, 0L)
     }

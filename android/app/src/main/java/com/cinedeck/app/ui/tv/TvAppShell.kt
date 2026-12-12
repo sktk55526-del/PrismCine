@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -1098,6 +1099,7 @@ fun TvAppShell(
     }
 }
 
+@kotlin.OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun TvHomeContent(
     movies: List<UiMovie>,
@@ -1113,9 +1115,11 @@ private fun TvHomeContent(
     val boards = remember { listOf("豆瓣热门", "豆瓣热剧", "豆瓣动漫", "豆瓣综艺", "站内最新") }
     val hero = movies.getOrNull(focusedIndex) ?: return
     val recentContinue = remember(historyMovies) { historyMovies.take(6) }
+    val heroPlayFocus = remember { FocusRequester() }
+    val compactHero = recentContinue.isNotEmpty()
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(if (compactHero) 7.dp else 10.dp)
     ) {
         // 首页顶部「继续观看」横条（有观影记录时显示，按一下直达上次播放秒数）
         if (recentContinue.isNotEmpty()) {
@@ -1127,22 +1131,27 @@ private fun TvHomeContent(
                 Text(
                     text = "CONTINUE · 继续观看",
                     color = CineDeckColors.AccentGold,
-                    fontSize = 10.5.sp,
+                    fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.SemiBold
                 )
                 LazyRow(
                     modifier = Modifier.weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp)
+                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 1.dp)
                 ) {
-                    items(recentContinue, key = { "cw_${it.siteKey}_${it.id}" }) { item ->
+                    itemsIndexed(recentContinue, key = { _, it -> "cw_${it.siteKey}_${it.id}" }) { cwIdx, item ->
                         val cwShape = RoundedCornerShape(6.dp)
                         val pct = item.progressPercent.coerceIn(0, 100)
                         Box(
                             modifier = Modifier
                                 .width(204.dp)
-                                .height(46.dp)
+                                .height(40.dp)
+                                .focusProperties {
+                                    down = heroPlayFocus
+                                    if (cwIdx == 0) left = FocusRequester.Cancel
+                                    if (cwIdx == recentContinue.lastIndex) right = FocusRequester.Cancel
+                                }
                                 .tvFocusClickable(shape = cwShape, focusScale = 1.03f, borderWidth = 1.5.dp) {
                                     onResumeHistory(item)
                                 }
@@ -1257,8 +1266,8 @@ private fun TvHomeContent(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .fillMaxWidth(0.56f)
-                    .padding(vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(vertical = if (compactHero) 2.dp else 8.dp),
+                verticalArrangement = Arrangement.spacedBy(if (compactHero) 5.dp else 10.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1276,7 +1285,7 @@ private fun TvHomeContent(
                 Text(
                     hero.title,
                     color = CineDeckColors.TextPrimary,
-                    fontSize = 34.sp,
+                    fontSize = if (compactHero) 26.sp else 34.sp,
                     fontFamily = FontFamily.Serif,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -1285,32 +1294,34 @@ private fun TvHomeContent(
                 Text(
                     cleanHtmlText(hero.description),
                     color = CineDeckColors.TextSecondary,
-                    fontSize = 13.5.sp,
-                    maxLines = 2,
+                    fontSize = if (compactHero) 12.sp else 13.5.sp,
+                    maxLines = if (compactHero) 1 else 2,
                     overflow = TextOverflow.Ellipsis
                 )
 
                 val btnShape = RoundedCornerShape(6.dp)
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 4.dp)) {
+                val heroBtnH = if (compactHero) 34.dp else 40.dp
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 2.dp)) {
                     Box(
                         modifier = Modifier
-                            .height(40.dp)
+                            .height(heroBtnH)
+                            .focusRequester(heroPlayFocus)
                             .tvFocusClickable(shape = btnShape) { onPlay(hero) }
                             .darkroomButton(selected = true)
-                            .padding(horizontal = 22.dp),
+                            .padding(horizontal = 20.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("▶ 立即播放", color = CineDeckColors.DeepNight, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                        Text("▶ 立即播放", color = CineDeckColors.DeepNight, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                     Box(
                         modifier = Modifier
-                            .height(40.dp)
+                            .height(heroBtnH)
                             .tvFocusClickable(shape = btnShape) { onOpenDetail(hero) }
                             .darkroomButton(selected = false)
-                            .padding(horizontal = 18.dp),
+                            .padding(horizontal = 16.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("详情与选集", color = CineDeckColors.TextPrimary, fontSize = 13.5.sp)
+                        Text("详情与选集", color = CineDeckColors.TextPrimary, fontSize = 13.sp)
                     }
                 }
             }
@@ -1362,7 +1373,7 @@ private fun TvHomeContent(
                     Column(
                         modifier = Modifier
                             .width(142.dp)
-                            .height(216.dp)
+                            .height(if (compactHero) 194.dp else 216.dp)
                             .tvFocusClickable(
                                 shape = cardShape,
                                 focusScale = 1.05f,
@@ -2361,6 +2372,19 @@ private fun TvDetailContent(
     val safeEpGroup = if (episodeGroups.isEmpty()) 0 else activeEpGroup.coerceIn(0, episodeGroups.lastIndex)
     val visibleEpisodes = if (episodeGroups.isEmpty()) displayedEpisodes else episodeGroups[safeEpGroup]
 
+    // 显式详情页遥控焦点路由（均为常驻节点，零越界风险）：
+    // 1) 进入详情页默认聚焦「▶ 第01集」主操作钮
+    // 2) 「← 返回」按下键 ↓ 直达「▶ 第01集」（避免中间 360dp 简介区空白导致焦点被右栏截胡）
+    // 3) 底部三按钮按上键 ↑ 直回「← 返回」
+    // 4) 右栏线路首位按左键 ← 回「← 返回」；选集左边缘列按左键 ← 回「☆ 收藏」
+    val backBtnFocus = remember { FocusRequester() }
+    val playBtnFocus = remember { FocusRequester() }
+    val favBtnFocus = remember { FocusRequester() }
+    LaunchedEffect(movie.id) {
+        delay(80)
+        runCatching { playBtnFocus.requestFocus() }
+    }
+
     // 柯达 35mm 左右双栏胶片档案详情页（左 42% 影片档案卡 · 右 58% 聚合线路与 5 列选集矩阵）
     Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxSize()) {
         // 左栏（42%）：返回条 + 海报/大标题 + 完整简介 + 底部主操作钮
@@ -2382,6 +2406,8 @@ private fun TvDetailContent(
                     Box(
                         modifier = Modifier
                             .height(30.dp)
+                            .focusRequester(backBtnFocus)
+                            .focusProperties { down = playBtnFocus }
                             .tvFocusClickable(shape = RoundedCornerShape(5.dp)) { onBack() }
                             .darkroomChip(false)
                             .padding(horizontal = 10.dp),
@@ -2477,6 +2503,8 @@ private fun TvDetailContent(
                     modifier = Modifier
                         .weight(1f)
                         .height(40.dp)
+                        .focusRequester(playBtnFocus)
+                        .focusProperties { up = backBtnFocus }
                         .tvFocusClickable(shape = RoundedCornerShape(6.dp)) { onPlay(selectedEp, orderedLinesForPlay()) }
                         .darkroomButton(selected = true)
                         .padding(horizontal = 8.dp),
@@ -2498,6 +2526,7 @@ private fun TvDetailContent(
                         modifier = Modifier
                             .weight(1f)
                             .height(40.dp)
+                            .focusProperties { up = backBtnFocus }
                             .tvFocusClickable(shape = RoundedCornerShape(6.dp)) {
                                 onSelectEp(latestEp.index)
                                 onPlay(latestEp.index, orderedLinesForPlay())
@@ -2520,6 +2549,8 @@ private fun TvDetailContent(
                     modifier = Modifier
                         .weight(1f)
                         .height(40.dp)
+                        .focusRequester(favBtnFocus)
+                        .focusProperties { up = backBtnFocus }
                         .tvFocusClickable(shape = RoundedCornerShape(6.dp)) { onToggleFavorite() }
                         .darkroomChip(selected = isFavorite)
                         .padding(horizontal = 8.dp),
@@ -2570,6 +2601,10 @@ private fun TvDetailContent(
                         Row(
                             modifier = Modifier
                                 .height(32.dp)
+                                .then(
+                                    if (idx == 0) Modifier.focusProperties { left = backBtnFocus }
+                                    else Modifier
+                                )
                                 .tvFocusClickable(shape = RoundedCornerShape(5.dp)) {
                                     activeLineIdx = idx
                                     val firstEp = line.episodes.firstOrNull()?.index ?: 1
@@ -2669,11 +2704,15 @@ private fun TvDetailContent(
                 contentPadding = PaddingValues(4.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(visibleEpisodes, key = { it.index }) { ep ->
+                itemsIndexed(visibleEpisodes, key = { _, ep -> ep.index }) { idx, ep ->
                     val isSelected = ep.index == selectedEp
                     Box(
                         modifier = Modifier
                             .height(36.dp)
+                            .then(
+                                if (idx % 5 == 0) Modifier.focusProperties { left = favBtnFocus }
+                                else Modifier
+                            )
                             .tvFocusClickable(shape = RoundedCornerShape(5.dp)) {
                                 onSelectEp(ep.index)
                                 onPlay(ep.index, orderedLinesForPlay())
@@ -2698,6 +2737,7 @@ private fun TvDetailContent(
     }
 }
 
+@kotlin.OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun TvHistoryContent(
     historyMovies: List<UiMovie>,
@@ -2716,11 +2756,15 @@ private fun TvHistoryContent(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
                 ) {
-                    items(historyMovies) { m ->
+                    itemsIndexed(historyMovies) { hIdx, m ->
                         val cardShape = RoundedCornerShape(8.dp)
                         Column(
                             modifier = Modifier
                                 .width(250.dp)
+                                .focusProperties {
+                                    if (hIdx == 0) left = FocusRequester.Cancel
+                                    if (hIdx == historyMovies.lastIndex) right = FocusRequester.Cancel
+                                }
                                 .tvFocusClickable(shape = cardShape, focusScale = 1.04f, borderWidth = 2.dp) { onPlay(m) }
                                 .clip(cardShape)
                                 .background(CineDeckColors.FilmSurface)
@@ -3060,7 +3104,9 @@ private fun TvLiveContent(
                 }
             }
 
-            // 右栏：ON AIR 广播监看器预览卡 + 搜台 + 全屏观看
+            // 右栏：ON AIR 广播监看器预览卡 + 搜台 + 全屏观看（显式上下焦点路由，避免跳过 300dp 预览区）
+            val liveFilterFocus = remember { FocusRequester() }
+            val liveWatchBtnFocus = remember { FocusRequester() }
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -3077,7 +3123,10 @@ private fun TvLiveContent(
                     placeholder = "输入关键词快速筛台...",
                     placeholderFontSize = 11.sp,
                     imeAction = ImeAction.Done,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(liveFilterFocus)
+                        .focusProperties { if (previewChannel != null) down = liveWatchBtnFocus }
                 )
 
                 if (previewChannel != null) {
@@ -3140,6 +3189,8 @@ private fun TvLiveContent(
                             Box(
                                 modifier = Modifier
                                     .height(40.dp)
+                                    .focusRequester(liveWatchBtnFocus)
+                                    .focusProperties { up = liveFilterFocus }
                                     .tvFocusClickable(shape = RoundedCornerShape(6.dp)) {
                                         onPlayChannel(visibleChannels, focusedChannelIdx.coerceIn(0, (visibleChannels.size - 1).coerceAtLeast(0)))
                                     }
@@ -3152,6 +3203,7 @@ private fun TvLiveContent(
                             Box(
                                 modifier = Modifier
                                     .height(40.dp)
+                                    .focusProperties { up = liveFilterFocus }
                                     .tvFocusClickable(shape = RoundedCornerShape(6.dp)) {
                                         favNames = IptvRepository.toggleFavoriteChannel(context, previewChannel.name)
                                     }

@@ -36,6 +36,7 @@ import com.cinedeck.app.player.ExoPlayerScreen
 import com.cinedeck.app.player.IjkPlayerScreen
 import com.cinedeck.app.player.LocalAdFilterProxy
 import com.cinedeck.app.ui.mobile.MobileAppShell
+import com.cinedeck.app.ui.theme.LocalTvFocusEnabled
 import com.cinedeck.app.ui.theme.PosterImageLoader
 import com.cinedeck.app.ui.tv.TvAppShell
 import com.cinedeck.app.ui.tv.TvNavState
@@ -111,24 +112,26 @@ class MainActivity : ComponentActivity() {
                 val playing = playingMovie
                 val onPlay: (UiMovie, Int) -> Unit = { movie, ep ->
                     scope.launch {
-                        repo.recordPlayStart(movie, ep)
+                        if (movie.siteKey != "iptv") repo.recordPlayStart(movie, ep)
                         activeLines = repo.loadPlayLines(movie)
                         playingMovie = movie to ep
                     }
                 }
 
-                // 保持主壳始终挂载在底层（不因进出播放器而重建），播片时仅禁用底层 BackHandler，绝不使用 exit=Cancel 拦截返回键
+                // 保持主壳始终挂载在底层（不因进出播放器而重建）；播片时通过 LocalTvFocusEnabled=false 屏蔽底层焦点，彻底杜绝播放器内按方向键焦点穿透到底层
                 val isPlayerOpen = playing != null
                 if (isTv) {
-                    TvAppShell(
-                        repo = repo,
-                        deviceProfile = deviceProfile,
-                        navState = tvNavState,
-                        isPlayerOpen = isPlayerOpen,
-                        onPlayMovie = onPlay,
-                        onExitApp = { finish() },
-                        onHomeReady = { homeDataReady = true }
-                    )
+                    CompositionLocalProvider(LocalTvFocusEnabled provides !isPlayerOpen) {
+                        TvAppShell(
+                            repo = repo,
+                            deviceProfile = deviceProfile,
+                            navState = tvNavState,
+                            isPlayerOpen = isPlayerOpen,
+                            onPlayMovie = onPlay,
+                            onExitApp = { finish() },
+                            onHomeReady = { homeDataReady = true }
+                        )
+                    }
                 } else {
                     MobileAppShell(
                         repo = repo,

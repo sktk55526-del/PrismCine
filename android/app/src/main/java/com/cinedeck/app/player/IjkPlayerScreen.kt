@@ -24,11 +24,14 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -93,6 +97,7 @@ private fun ijkFormatSpeed(bytesPerSec: Double): String {
  * - 支持硬件解码 (MediaCodec) / 软件解码自由切换
  * - 与 ExoPlayer 共享全套液态玻璃播控、全网 15 站切源、选集抽屉、弹幕、断点续播与清屏返回
  */
+@kotlin.OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun IjkPlayerScreen(
     movie: UiMovie,
@@ -140,6 +145,7 @@ fun IjkPlayerScreen(
     var showEpisodeDrawer by remember { mutableStateOf(false) }
     var showToolsDrawer by remember { mutableStateOf(false) }
     var showControls by remember { mutableStateOf(true) }
+    var lastControlActivityTick by remember { mutableIntStateOf(0) }
 
     var positionSec by remember { mutableDoubleStateOf(0.0) }
     var durationSec by remember { mutableDoubleStateOf(0.0) }
@@ -163,6 +169,7 @@ fun IjkPlayerScreen(
     val sliderInteractionSource = remember { MutableInteractionSource() }
     val isSliderFocused by sliderInteractionSource.collectIsFocusedAsState()
     val seekFocusRequester = remember { FocusRequester() }
+    val backBtnFocusRequester = remember { FocusRequester() }
     val cleanScreenFocusRequester = remember { FocusRequester() }
 
     val surfaceHolderRef = remember { mutableStateOf<SurfaceHolder?>(null) }
@@ -574,10 +581,23 @@ fun IjkPlayerScreen(
         c as? Activity
     }
 
+    LaunchedEffect(showControls, isPaused, showSourceDrawer, showEpisodeDrawer, showToolsDrawer, isSeeking, dpadSeeking, lastControlActivityTick) {
+        if (showControls && !isPaused && !showSourceDrawer && !showEpisodeDrawer && !showToolsDrawer && !isSeeking && !dpadSeeking) {
+            delay(6_000L)
+            showControls = false
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .onPreviewKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyDown && showControls) {
+                    lastControlActivityTick++
+                }
+                false
+            }
             .onSizeChanged {
                 playerWidthPx = it.width.coerceAtLeast(1)
                 playerHeightPx = it.height.coerceAtLeast(1)
@@ -957,6 +977,8 @@ fun IjkPlayerScreen(
                     Box(
                         modifier = Modifier
                             .size(34.dp)
+                            .focusRequester(backBtnFocusRequester)
+                            .focusProperties { down = seekFocusRequester }
                             .tvFocusClickable(shape = RoundedCornerShape(6.dp)) {
                                 if (!isLive) onSaveProgress(currentEpIdx, positionSec.toLong(), durationSec.toLong())
                                 onBack()
@@ -1035,7 +1057,14 @@ fun IjkPlayerScreen(
                     when (drawerTab) {
                         0 -> {
                             val targetFocusIdx = epList.indexOfFirst { it.index == currentEpIdx }.takeIf { it >= 0 } ?: 0
+                            val epGridState = rememberLazyGridState(initialFirstVisibleItemIndex = (targetFocusIdx - 3).coerceAtLeast(0))
+                            LaunchedEffect(drawerTab, targetFocusIdx) {
+                                epGridState.scrollToItem((targetFocusIdx - 3).coerceAtLeast(0))
+                                delay(40)
+                                runCatching { drawerContentFocus.requestFocus() }
+                            }
                             LazyVerticalGrid(
+                                state = epGridState,
                                 columns = GridCells.Fixed(if (isLive) 2 else 3),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1068,7 +1097,14 @@ fun IjkPlayerScreen(
                             }
                         }
                         1 -> {
-                            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(2.dp), modifier = Modifier.fillMaxWidth()) {
+                            val safeLineIdx = activeLineIdx.coerceIn(0, (allLines.size - 1).coerceAtLeast(0))
+                            val lineListState = rememberLazyListState(initialFirstVisibleItemIndex = (safeLineIdx - 1).coerceAtLeast(0))
+                            LaunchedEffect(drawerTab, safeLineIdx) {
+                                lineListState.scrollToItem((safeLineIdx - 1).coerceAtLeast(0))
+                                delay(40)
+                                runCatching { drawerContentFocus.requestFocus() }
+                            }
+                            LazyColumn(state = lineListState, verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(2.dp), modifier = Modifier.fillMaxWidth()) {
                                 itemsIndexed(allLines) { idx, line ->
                                     val selected = idx == activeLineIdx
                                     val rowShape = RoundedCornerShape(6.dp)
@@ -1264,9 +1300,13 @@ fun IjkPlayerScreen(
                 }
 
                 val epList = currentLine?.episodes ?: emptyList()
+                val anyDrawerOpen = showEpisodeDrawer || showSourceDrawer || showToolsDrawer
                 val pillShape = RoundedCornerShape(18.dp)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1274,6 +1314,11 @@ fun IjkPlayerScreen(
                         modifier = Modifier
                             .height(34.dp)
                             .focusRequester(seekFocusRequester)
+                            .focusProperties {
+                                left = FocusRequester.Cancel
+                                down = FocusRequester.Cancel
+                                if (!anyDrawerOpen) up = backBtnFocusRequester
+                            }
                             .tvFocusClickable(shape = pillShape) {
                                 isPaused = !isPaused
                                 if (isPaused) runCatching { playerRef.value?.pause() } else runCatching { playerRef.value?.start() }
@@ -1298,7 +1343,12 @@ fun IjkPlayerScreen(
                     if (epList.size > 1) {
                         Box(
                             modifier = Modifier
-                                .height(34.dp).tvFocusClickable(shape = pillShape) { switchToNextEpisode(false) }
+                                .height(34.dp)
+                                .focusProperties {
+                                    down = FocusRequester.Cancel
+                                    if (!anyDrawerOpen) up = backBtnFocusRequester
+                                }
+                                .tvFocusClickable(shape = pillShape) { switchToNextEpisode(false) }
                                 .clip(pillShape).background(Color(0xCC241F1B)).border(1.dp, CineDeckColors.HairlineBorder, pillShape)
                                 .padding(horizontal = 14.dp),
                             contentAlignment = Alignment.Center
@@ -1320,7 +1370,12 @@ fun IjkPlayerScreen(
                     if (!isLive) {
                         Box(
                             modifier = Modifier
-                                .height(34.dp).tvFocusClickable(shape = pillShape) {
+                                .height(34.dp)
+                                .focusProperties {
+                                    down = FocusRequester.Cancel
+                                    if (!anyDrawerOpen) up = backBtnFocusRequester
+                                }
+                                .tvFocusClickable(shape = pillShape) {
                                     speedIdx = (speedIdx + 1) % speeds.size
                                     runCatching { playerRef.value?.setSpeed(speeds[speedIdx]) }
                                 }
@@ -1331,7 +1386,12 @@ fun IjkPlayerScreen(
                         val skipSec = if (savedIntroSec > 0L) savedIntroSec else 90L
                         Box(
                             modifier = Modifier
-                                .height(34.dp).tvFocusClickable(shape = pillShape) {
+                                .height(34.dp)
+                                .focusProperties {
+                                    down = FocusRequester.Cancel
+                                    if (!anyDrawerOpen) up = backBtnFocusRequester
+                                }
+                                .tvFocusClickable(shape = pillShape) {
                                     playerRef.value?.let { p -> runCatching { p.seekTo(p.currentPosition + skipSec * 1000L) } }
                                     toastMessage = "已快进 ${skipSec} 秒跳过片头"
                                 }
@@ -1343,7 +1403,12 @@ fun IjkPlayerScreen(
                     if (epList.size > 1) {
                         Box(
                             modifier = Modifier
-                                .height(34.dp).tvFocusClickable(shape = pillShape) {
+                                .height(34.dp)
+                                .focusProperties {
+                                    down = FocusRequester.Cancel
+                                    if (!anyDrawerOpen) up = backBtnFocusRequester
+                                }
+                                .tvFocusClickable(shape = pillShape) {
                                     val next = !showEpisodeDrawer
                                     showSourceDrawer = false; showToolsDrawer = false; showEpisodeDrawer = next
                                 }
@@ -1356,7 +1421,13 @@ fun IjkPlayerScreen(
                     }
                     Box(
                         modifier = Modifier
-                            .height(34.dp).tvFocusClickable(shape = pillShape) {
+                            .height(34.dp)
+                            .focusProperties {
+                                down = FocusRequester.Cancel
+                                if (isLive) right = FocusRequester.Cancel
+                                if (!anyDrawerOpen) up = backBtnFocusRequester
+                            }
+                            .tvFocusClickable(shape = pillShape) {
                                 val next = !showSourceDrawer
                                 showEpisodeDrawer = false; showToolsDrawer = false; showSourceDrawer = next
                             }
@@ -1369,7 +1440,13 @@ fun IjkPlayerScreen(
                     if (!isLive) {
                         Box(
                             modifier = Modifier
-                                .height(34.dp).tvFocusClickable(shape = pillShape) {
+                                .height(34.dp)
+                                .focusProperties {
+                                    down = FocusRequester.Cancel
+                                    right = FocusRequester.Cancel
+                                    if (!anyDrawerOpen) up = backBtnFocusRequester
+                                }
+                                .tvFocusClickable(shape = pillShape) {
                                     val next = !showToolsDrawer
                                     showEpisodeDrawer = false; showSourceDrawer = false; showToolsDrawer = next
                                 }

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -29,6 +30,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+
+/** 全局控制底层页面是否允许接收 TV 遥控焦点（全屏播放器打开时设为 false，彻底杜绝焦点穿透到底层主壳） */
+val LocalTvFocusEnabled = compositionLocalOf { true }
 
 /**
  * PrismCine · 柯达 35mm 胶片暗房设计系统（Suite G）
@@ -154,6 +158,8 @@ fun Modifier.tvFocusClickable(
     onFocused: (() -> Unit)? = null,
     onClick: () -> Unit
 ): Modifier {
+    val focusAllowed = LocalTvFocusEnabled.current
+    val effectiveEnabled = enabled && focusAllowed
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
     val useScale = focusScale != 1f
@@ -200,7 +206,7 @@ fun Modifier.tvFocusClickable(
         .clickable(
             interactionSource = interactionSource,
             indication = null,
-            enabled = enabled,
+            enabled = effectiveEnabled,
             onClick = onClick
         )
 }

@@ -83,6 +83,7 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.cinedeck.app.bridge.DeviceAdaptationProfile
+import com.cinedeck.app.bridge.IptvRepository
 import com.cinedeck.app.bridge.LanRemoteServer
 import com.cinedeck.app.bridge.RemoteCommand
 import com.cinedeck.app.bridge.UiMovie
@@ -213,6 +214,7 @@ fun ExoPlayerScreen(
     var isSeeking by remember { mutableStateOf(false) }
     var dpadSeeking by remember { mutableStateOf(false) }
     var dpadSeekTick by remember { mutableIntStateOf(0) }
+    var dpadSeekStreak by remember { mutableIntStateOf(0) }
     var seekSliderValue by remember { mutableFloatStateOf(0f) }
     var netSpeedBytes by remember { mutableDoubleStateOf(0.0) }
 
@@ -389,7 +391,8 @@ fun ExoPlayerScreen(
     // 遥控器连按左右键防抖
     LaunchedEffect(dpadSeekTick) {
         if (dpadSeeking && dpadSeekTick > 0) {
-            delay(260)
+            delay(320)
+            dpadSeekStreak = 0
             commitSeek(seekSliderValue)
         }
     }
@@ -706,8 +709,56 @@ fun ExoPlayerScreen(
             .fillMaxSize()
             .background(Color.Black)
             .onPreviewKeyEvent { ev ->
-                if (ev.type == KeyEventType.KeyDown && showControls) {
-                    lastControlActivityTick++
+                if (ev.type == KeyEventType.KeyDown) {
+                    if (showControls) lastControlActivityTick++
+                    when (ev.nativeKeyEvent.keyCode) {
+                        AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                            isPaused = !isPaused
+                            exoPlayer.playWhenReady = !isPaused
+                            toastMessage = if (isPaused) "⏸ 已暂停" else "▶ 继续播放"
+                            return@onPreviewKeyEvent true
+                        }
+                        AndroidKeyEvent.KEYCODE_MEDIA_PLAY -> {
+                            isPaused = false
+                            exoPlayer.playWhenReady = true
+                            toastMessage = "▶ 继续播放"
+                            return@onPreviewKeyEvent true
+                        }
+                        AndroidKeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                            isPaused = true
+                            exoPlayer.playWhenReady = false
+                            toastMessage = "⏸ 已暂停"
+                            return@onPreviewKeyEvent true
+                        }
+                        AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                            if (!isLive && durationSec > 5.0) {
+                                val target = (exoPlayer.currentPosition + 15_000L).coerceAtMost((durationSec * 1000.0).toLong())
+                                exoPlayer.seekTo(target)
+                                toastMessage = "⏩ 快进 15 秒"
+                            }
+                            return@onPreviewKeyEvent true
+                        }
+                        AndroidKeyEvent.KEYCODE_MEDIA_REWIND -> {
+                            if (!isLive && durationSec > 5.0) {
+                                val target = (exoPlayer.currentPosition - 15_000L).coerceAtLeast(0L)
+                                exoPlayer.seekTo(target)
+                                toastMessage = "⏪ 快退 15 秒"
+                            }
+                            return@onPreviewKeyEvent true
+                        }
+                        AndroidKeyEvent.KEYCODE_CHANNEL_UP -> {
+                            switchToPrevEpisode()
+                            return@onPreviewKeyEvent true
+                        }
+                        AndroidKeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                            switchToNextEpisode(false)
+                            return@onPreviewKeyEvent true
+                        }
+                        AndroidKeyEvent.KEYCODE_MENU -> {
+                            showControls = !showControls
+                            return@onPreviewKeyEvent true
+                        }
+                    }
                 }
                 false
             }
@@ -868,7 +919,13 @@ fun ExoPlayerScreen(
                                 }
                                 AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
                                     if (!isLive && durationSec > 0.0) {
-                                        val step = (10.0 / durationSec).toFloat().coerceIn(0.008f, 0.12f)
+                                        dpadSeekStreak++
+                                        val jumpSec = when {
+                                            dpadSeekStreak >= 8 -> 45.0
+                                            dpadSeekStreak >= 4 -> 20.0
+                                            else -> 10.0
+                                        }
+                                        val step = (jumpSec / durationSec).toFloat().coerceIn(0.008f, 0.15f)
                                         dpadSeeking = true
                                         seekSliderValue = (seekSliderValue - step).coerceIn(0f, 1f)
                                         dpadSeekTick++
@@ -879,7 +936,13 @@ fun ExoPlayerScreen(
                                 }
                                 AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
                                     if (!isLive && durationSec > 0.0) {
-                                        val step = (10.0 / durationSec).toFloat().coerceIn(0.008f, 0.12f)
+                                        dpadSeekStreak++
+                                        val jumpSec = when {
+                                            dpadSeekStreak >= 8 -> 45.0
+                                            dpadSeekStreak >= 4 -> 20.0
+                                            else -> 10.0
+                                        }
+                                        val step = (jumpSec / durationSec).toFloat().coerceIn(0.008f, 0.15f)
                                         dpadSeeking = true
                                         seekSliderValue = (seekSliderValue + step).coerceIn(0f, 1f)
                                         dpadSeekTick++
@@ -891,6 +954,7 @@ fun ExoPlayerScreen(
                                 AndroidKeyEvent.KEYCODE_DPAD_CENTER,
                                 AndroidKeyEvent.KEYCODE_ENTER -> {
                                     if (dpadSeeking) {
+                                        dpadSeekStreak = 0
                                         commitSeek(seekSliderValue)
                                     } else {
                                         showControls = true
@@ -1737,7 +1801,6 @@ fun ExoPlayerScreen(
                             .height(34.dp)
                             .focusProperties {
                                 down = FocusRequester.Cancel
-                                if (isLive) right = FocusRequester.Cancel
                                 if (!anyDrawerOpen) up = backBtnFocusRequester
                             }
                             .tvFocusClickable(shape = pillShape) {
@@ -1750,6 +1813,29 @@ fun ExoPlayerScreen(
                             .padding(horizontal = 14.dp),
                         contentAlignment = Alignment.Center
                     ) { Text("切换线路 (${allLines.size})", color = if (showSourceDrawer) CineDeckColors.AccentGold else CineDeckColors.TextPrimary, fontSize = 12.sp) }
+                    if (isLive) {
+                        val liveChName = currentEpisode?.title?.ifBlank { movie.title } ?: movie.title
+                        var liveFavNames by remember(liveChName) { mutableStateOf(IptvRepository.getFavoriteChannelNames(context)) }
+                        val isLiveFav = liveChName in liveFavNames
+                        Box(
+                            modifier = Modifier
+                                .height(34.dp)
+                                .focusProperties {
+                                    down = FocusRequester.Cancel
+                                    right = FocusRequester.Cancel
+                                    if (!anyDrawerOpen) up = backBtnFocusRequester
+                                }
+                                .tvFocusClickable(shape = pillShape) {
+                                    liveFavNames = IptvRepository.toggleFavoriteChannel(context, liveChName)
+                                    toastMessage = if (liveChName in liveFavNames) "★ 已收藏「$liveChName」" else "已取消收藏「$liveChName」"
+                                }
+                                .clip(pillShape)
+                                .background(if (isLiveFav) CineDeckColors.AccentAmber.copy(alpha = 0.25f) else Color(0xCC241F1B))
+                                .border(1.dp, if (isLiveFav) CineDeckColors.AccentAmber else CineDeckColors.HairlineBorder, pillShape)
+                                .padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.Center
+                        ) { Text(if (isLiveFav) "★ 已收藏" else "☆ 收藏频道", color = if (isLiveFav) CineDeckColors.AccentGold else CineDeckColors.TextPrimary, fontSize = 12.sp) }
+                    }
                     if (!isLive) {
                         Box(
                             modifier = Modifier

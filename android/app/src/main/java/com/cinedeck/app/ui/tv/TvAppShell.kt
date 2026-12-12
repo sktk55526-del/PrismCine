@@ -97,6 +97,11 @@ class TvNavState {
     var focusedIndex by mutableIntStateOf(0)
     var selectedMovie by mutableStateOf<UiMovie?>(null)
     var selectedEpisode by mutableIntStateOf(1)
+    var lastOpenedMovieKey by mutableStateOf<String?>(null)
+    var pendingRestoreFocus by mutableStateOf(false)
+    val libraryGridState = androidx.compose.foundation.lazy.grid.LazyGridState()
+    val homePosterRowState = androidx.compose.foundation.lazy.LazyListState()
+    val searchGridState = androidx.compose.foundation.lazy.grid.LazyGridState()
 
     fun navigateTo(target: TvTab) {
         if (target == activeTab) return
@@ -116,17 +121,22 @@ class TvNavState {
 
     fun openDetail(movie: UiMovie) {
         selectedMovie = movie
+        lastOpenedMovieKey = "${movie.siteKey}_${movie.id}"
+        pendingRestoreFocus = false
         navigateTo(TvTab.Detail)
     }
 
     /** 返回上一页；如果已在首页则返回 false */
     fun popBack(): Boolean {
+        val leavingDetail = (activeTab == TvTab.Detail)
         if (backStack.isNotEmpty()) {
             activeTab = backStack.removeAt(backStack.lastIndex)
+            if (leavingDetail) pendingRestoreFocus = true
             return true
         }
         if (activeTab != TvTab.Home) {
             activeTab = TvTab.Home
+            if (leavingDetail) pendingRestoreFocus = true
             return true
         }
         return false
@@ -574,12 +584,16 @@ fun TvAppShell(
                     onSelectBoard = { switchHomeBoard(it) },
                     focusedIndex = navState.focusedIndex,
                     onFocusChange = { navState.focusedIndex = it },
+                    posterRowState = navState.homePosterRowState,
+                    pendingRestoreFocus = navState.pendingRestoreFocus,
+                    onRestoreFocusConsumed = { navState.pendingRestoreFocus = false },
                     onOpenDetail = { movie -> navState.openDetail(movie) },
                     onPlay = { onPlayMovie(it, 1) },
                     onResumeHistory = { m -> onPlayMovie(m, m.episodeCount.coerceAtLeast(1)) }
                 )
 
                 TvTab.Live -> TvLiveContent(
+                    isPlayerOpen = isPlayerOpen,
                     channels = iptvChannels,
                     selectedPresetId = iptvPresetId,
                     hasCustomUrl = repo.iptvM3uUrl.isNotBlank(),
@@ -600,6 +614,11 @@ fun TvAppShell(
                 )
 
                 TvTab.Library -> TvLibraryContent(
+                    isPlayerOpen = isPlayerOpen,
+                    gridState = navState.libraryGridState,
+                    lastOpenedMovieKey = navState.lastOpenedMovieKey,
+                    pendingRestoreFocus = navState.pendingRestoreFocus,
+                    onRestoreFocusConsumed = { navState.pendingRestoreFocus = false },
                     categories = categories,
                     selectedGroup = selectedGroup,
                     selectedSubCategory = selectedSubCategory,
@@ -743,6 +762,11 @@ fun TvAppShell(
                 )
 
                 TvTab.Search -> TvSearchContent(
+                    isPlayerOpen = isPlayerOpen,
+                    resultsGridState = navState.searchGridState,
+                    lastOpenedMovieKey = navState.lastOpenedMovieKey,
+                    pendingRestoreFocus = navState.pendingRestoreFocus,
+                    onRestoreFocusConsumed = { navState.pendingRestoreFocus = false },
                     query = searchQuery,
                     onQueryChange = { searchQuery = it },
                     isSearching = isSearching,
@@ -763,10 +787,13 @@ fun TvAppShell(
                     val m = navState.selectedMovie ?: heroMovie
                     if (m != null) {
                         val isFav = favoriteMovies.any { it.id == m.id && it.siteKey == m.siteKey }
+                        val histEp = historyMovies.firstOrNull { (it.id == m.id && it.siteKey == m.siteKey) || it.title == m.title }?.episodeCount
                         TvDetailContent(
                             repo = repo,
                             movie = m,
+                            isPlayerOpen = isPlayerOpen,
                             isFavorite = isFav,
+                            historyEpisodeIndex = histEp,
                             selectedEp = navState.selectedEpisode,
                             onSelectEp = { navState.selectedEpisode = it },
                             onToggleFavorite = {
@@ -1109,6 +1136,9 @@ private fun TvHomeContent(
     onSelectBoard: (String) -> Unit,
     focusedIndex: Int,
     onFocusChange: (Int) -> Unit,
+    posterRowState: androidx.compose.foundation.lazy.LazyListState,
+    pendingRestoreFocus: Boolean,
+    onRestoreFocusConsumed: () -> Unit,
     onOpenDetail: (UiMovie) -> Unit,
     onPlay: (UiMovie) -> Unit,
     onResumeHistory: (UiMovie) -> Unit
@@ -1117,6 +1147,16 @@ private fun TvHomeContent(
     val hero = movies.getOrNull(focusedIndex) ?: return
     val recentContinue = remember(historyMovies) { historyMovies.take(6) }
     val heroPlayFocus = remember { FocusRequester() }
+    val restorePosterFocus = remember { FocusRequester() }
+    LaunchedEffect(pendingRestoreFocus) {
+        if (pendingRestoreFocus) {
+            val safeIdx = focusedIndex.coerceIn(0, (movies.size - 1).coerceAtLeast(0))
+            runCatching { posterRowState.scrollToItem(safeIdx) }
+            delay(80)
+            runCatching { restorePosterFocus.requestFocus() }
+            onRestoreFocusConsumed()
+        }
+    }
     val compactHero = recentContinue.isNotEmpty()
     Column(
         modifier = Modifier.fillMaxSize(),
@@ -1366,6 +1406,7 @@ private fun TvHomeContent(
                 }
             }
             LazyRow(
+                state = posterRowState,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
             ) {
@@ -1375,6 +1416,7 @@ private fun TvHomeContent(
                         modifier = Modifier
                             .width(142.dp)
                             .height(if (compactHero) 194.dp else 216.dp)
+                            .then(if (index == focusedIndex) Modifier.focusRequester(restorePosterFocus) else Modifier)
                             .tvFocusClickable(
                                 shape = cardShape,
                                 focusScale = 1.05f,
@@ -1471,6 +1513,11 @@ private fun isGenericParentLabel(group: String, rawName: String): Boolean {
 
 @Composable
 private fun TvLibraryContent(
+    isPlayerOpen: Boolean,
+    gridState: androidx.compose.foundation.lazy.grid.LazyGridState,
+    lastOpenedMovieKey: String?,
+    pendingRestoreFocus: Boolean,
+    onRestoreFocusConsumed: () -> Unit,
     categories: List<UiCategory>,
     selectedGroup: String,
     selectedSubCategory: UiCategory?,
@@ -1487,9 +1534,24 @@ private fun TvLibraryContent(
     onOpenDetail: (UiMovie) -> Unit,
     onBackToHome: () -> Unit = {}
 ) {
-    val gridState = rememberLazyGridState()
     val libraryScope = rememberCoroutineScope()
     val firstGroupFocusRequester = remember { FocusRequester() }
+    val selectedGroupFocusRequester = remember { FocusRequester() }
+    val restoreCardFocusRequester = remember { FocusRequester() }
+    var groupSwitchTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(groupSwitchTick) {
+        if (groupSwitchTick > 0) {
+            delay(50)
+            runCatching { selectedGroupFocusRequester.requestFocus() }
+        }
+    }
+    LaunchedEffect(pendingRestoreFocus, movies.size) {
+        if (pendingRestoreFocus && lastOpenedMovieKey != null && movies.isNotEmpty()) {
+            delay(80)
+            runCatching { restoreCardFocusRequester.requestFocus() }
+            onRestoreFocusConsumed()
+        }
+    }
     val grouped = remember(categories) {
         val map = linkedMapOf<String, MutableList<UiCategory>>(
             "电影" to mutableListOf(),
@@ -1560,13 +1622,13 @@ private fun TvLibraryContent(
     // 1) 往下滚过 -> 丝滑回顶 + 自动展开筛选栏 + 焦点落回「全部」分类
     // 2) 已在顶部但选了分类/年份筛选 -> 重置回「全部 + 全部年份」
     // 3) 已在顶部且是默认状态 -> 直接返回首页
-    BackHandler(enabled = true) {
+    BackHandler(enabled = !isPlayerOpen) {
         when {
             gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 24 -> {
                 libraryScope.launch {
                     gridState.animateScrollToItem(0)
                     delay(60)
-                    runCatching { firstGroupFocusRequester.requestFocus() }
+                    runCatching { selectedGroupFocusRequester.requestFocus() }
                 }
             }
             selectedYear != "全部年份" || selectedSubCategory != null || selectedGroup != "全部" -> {
@@ -1597,12 +1659,14 @@ private fun TvLibraryContent(
                         modifier = Modifier
                             .height(34.dp)
                             .then(if (group == "全部") Modifier.focusRequester(firstGroupFocusRequester) else Modifier)
+                            .then(if (active) Modifier.focusRequester(selectedGroupFocusRequester) else Modifier)
                             .tvFocusClickable(shape = RoundedCornerShape(6.dp), focusScale = 1.0f) {
                                 val rawList = grouped[group].orEmpty()
                                 val realSubs = rawList.filterNot { isGenericParentLabel(group, it.name) }
                                 val subIds = if (group == "全部") emptyList()
                                 else (realSubs.ifEmpty { rawList }).mapNotNull { it.id }
                                 onSelectGroup(group, subIds)
+                                groupSwitchTick++
                             }
                             .darkroomButton(selected = active)
                             .padding(horizontal = 16.dp),
@@ -1837,9 +1901,11 @@ private fun TvLibraryContent(
                 key = { idx, item -> "${item.siteKey}_${item.id}_$idx" }
             ) { idx, item ->
                 val cardShape = RoundedCornerShape(8.dp)
+                val isRestoreTarget = "${item.siteKey}_${item.id}" == lastOpenedMovieKey
                 Column(
                     modifier = Modifier
                         .height(cardHeights[densityIdx] + 22.dp)
+                        .then(if (isRestoreTarget) Modifier.focusRequester(restoreCardFocusRequester) else Modifier)
                         .tvFocusClickable(shape = cardShape, focusScale = 1.0f, borderWidth = 2.2.dp) { onOpenDetail(item) }
                         .clip(cardShape)
                         .background(CineDeckColors.FilmSurface)
@@ -1897,6 +1963,11 @@ private fun TvLibraryContent(
 
 @Composable
 private fun TvSearchContent(
+    isPlayerOpen: Boolean,
+    resultsGridState: androidx.compose.foundation.lazy.grid.LazyGridState,
+    lastOpenedMovieKey: String?,
+    pendingRestoreFocus: Boolean,
+    onRestoreFocusConsumed: () -> Unit,
     query: String,
     onQueryChange: (String) -> Unit,
     isSearching: Boolean,
@@ -1909,6 +1980,20 @@ private fun TvSearchContent(
     onSubmitSearch: (String) -> Unit,
     onOpenDetail: (UiMovie) -> Unit
 ) {
+    val keyboardTabFocus = remember { FocusRequester() }
+    val restoreSearchCardFocus = remember { FocusRequester() }
+    var isFocusInResults by remember { mutableStateOf(false) }
+    LaunchedEffect(pendingRestoreFocus, results.size) {
+        if (pendingRestoreFocus && lastOpenedMovieKey != null && results.isNotEmpty()) {
+            delay(80)
+            runCatching { restoreSearchCardFocus.requestFocus() }
+            onRestoreFocusConsumed()
+        }
+    }
+    BackHandler(enabled = !isPlayerOpen && isFocusInResults) {
+        isFocusInResults = false
+        runCatching { keyboardTabFocus.requestFocus() }
+    }
     val hotKeywords = listOf("三体", "沙丘", "庆余年", "柯南", "海贼王", "凡人修仙传")
     val pinyinSuggestions = remember {
         listOf(
@@ -1968,6 +2053,7 @@ private fun TvSearchContent(
                     modifier = Modifier
                         .weight(1f)
                         .height(28.dp)
+                        .focusRequester(keyboardTabFocus)
                         .tvFocusClickable(shape = RoundedCornerShape(5.dp)) { leftModeKeyboard = true }
                         .darkroomChip(selected = leftModeKeyboard),
                     contentAlignment = Alignment.Center
@@ -2249,18 +2335,27 @@ private fun TvSearchContent(
             Text(searchHint, color = CineDeckColors.AccentGold, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
 
             LazyVerticalGrid(
+                state = resultsGridState,
                 columns = GridCells.Fixed(4),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(4.dp),
+                contentPadding = PaddingValues(6.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(results) { item ->
                     val cardShape = RoundedCornerShape(8.dp)
+                    val isRestoreTarget = "${item.siteKey}_${item.id}" == lastOpenedMovieKey
                     Column(
                         modifier = Modifier
                             .height(206.dp)
-                            .tvFocusClickable(shape = cardShape, focusScale = 1.04f, borderWidth = 2.dp) { onOpenDetail(item) }
+                            .then(if (isRestoreTarget) Modifier.focusRequester(restoreSearchCardFocus) else Modifier)
+                            .onFocusChanged { if (!it.isFocused) isFocusInResults = false }
+                            .tvFocusClickable(
+                                shape = cardShape,
+                                focusScale = 1.04f,
+                                borderWidth = 2.dp,
+                                onFocused = { isFocusInResults = true }
+                            ) { onOpenDetail(item) }
                             .clip(cardShape)
                             .background(CineDeckColors.FilmSurface)
                             .border(1.dp, CineDeckColors.HairlineBorder, cardShape)
@@ -2313,7 +2408,9 @@ private fun cleanHtmlText(raw: String): String {
 private fun TvDetailContent(
     repo: CineDeckRepository,
     movie: UiMovie,
+    isPlayerOpen: Boolean,
     isFavorite: Boolean,
+    historyEpisodeIndex: Int?,
     selectedEp: Int,
     onSelectEp: (Int) -> Unit,
     onToggleFavorite: () -> Unit,
@@ -2334,8 +2431,10 @@ private fun TvDetailContent(
 
     LaunchedEffect(movie.id) {
         val baseLines = if (movie.preloadedLines.isNotEmpty()) {
-            val firstEpIndex = movie.preloadedLines.firstOrNull()?.episodes?.firstOrNull()?.index ?: 1
-            onSelectEp(firstEpIndex)
+            val eps = movie.preloadedLines.firstOrNull()?.episodes.orEmpty()
+            val targetEp = historyEpisodeIndex?.takeIf { h -> eps.any { it.index == h } }
+                ?: eps.firstOrNull()?.index ?: 1
+            onSelectEp(targetEp)
             isLoading = false
             movie.preloadedLines
         } else {
@@ -2344,8 +2443,10 @@ private fun TvDetailContent(
             detailDesc = cleanHtmlText(detail.description)
             lines = detail.lines
             activeLineIdx = 0
-            val firstEpIndex = detail.lines.firstOrNull()?.episodes?.firstOrNull()?.index ?: 1
-            onSelectEp(firstEpIndex)
+            val eps = detail.lines.firstOrNull()?.episodes.orEmpty()
+            val targetEp = historyEpisodeIndex?.takeIf { h -> eps.any { it.index == h } }
+                ?: eps.firstOrNull()?.index ?: 1
+            onSelectEp(targetEp)
             isLoading = false
             detail.lines
         }
@@ -2374,14 +2475,21 @@ private fun TvDetailContent(
     val detailScope = rememberCoroutineScope()
     var pendingFocusEpGridIdx by remember(movie.id) { mutableIntStateOf(-1) }
     val targetEpFocus = remember { FocusRequester() }
+    val activeGroupTabFocus = remember { FocusRequester() }
+    var isFocusInEpisodeGrid by remember(movie.id) { mutableStateOf(false) }
     val safeEpGroup by remember(episodeGroups) {
         derivedStateOf {
             if (episodeGroups.isEmpty()) 0
             else (epGridState.firstVisibleItemIndex / episodeGroupSize).coerceIn(0, episodeGroups.lastIndex)
         }
     }
-    LaunchedEffect(movie.id, activeLineIdx, reverseEpisodes) {
-        epGridState.scrollToItem(0)
+    LaunchedEffect(movie.id, activeLineIdx, reverseEpisodes, currentEpisodes.size) {
+        val histPos = historyEpisodeIndex?.let { h -> displayedEpisodes.indexOfFirst { it.index == h } } ?: -1
+        if (histPos > 0) {
+            epGridState.scrollToItem((histPos - 5).coerceAtLeast(0))
+        } else {
+            epGridState.scrollToItem(0)
+        }
     }
     LaunchedEffect(safeEpGroup, episodeGroups.size) {
         if (episodeGroups.isNotEmpty()) {
@@ -2400,6 +2508,20 @@ private fun TvDetailContent(
     LaunchedEffect(movie.id) {
         delay(80)
         runCatching { playBtnFocus.requestFocus() }
+    }
+
+    // 详情页智能逐层返回：焦点在选集矩阵里时按返回 -> 一键弹回当前分组页签（如 1-50 / 101-150），短剧回主播放按钮；再按返回退出详情
+    BackHandler(enabled = !isPlayerOpen && isFocusInEpisodeGrid) {
+        isFocusInEpisodeGrid = false
+        if (episodeGroups.isNotEmpty()) {
+            detailScope.launch {
+                runCatching { epGroupRowState.scrollToItem(safeEpGroup) }
+                delay(40)
+                runCatching { activeGroupTabFocus.requestFocus() }
+            }
+        } else {
+            runCatching { playBtnFocus.requestFocus() }
+        }
     }
 
     // 柯达 35mm 左右双栏胶片档案详情页（左 42% 影片档案卡 · 右 58% 聚合线路与 5 列选集矩阵）
@@ -2425,7 +2547,7 @@ private fun TvDetailContent(
                             .height(30.dp)
                             .focusRequester(backBtnFocus)
                             .focusProperties { down = playBtnFocus }
-                            .tvFocusClickable(shape = RoundedCornerShape(5.dp)) { onBack() }
+                            .tvFocusClickable(shape = RoundedCornerShape(5.dp), onFocused = { isFocusInEpisodeGrid = false }) { onBack() }
                             .darkroomChip(false)
                             .padding(horizontal = 10.dp),
                         contentAlignment = Alignment.Center
@@ -2522,15 +2644,20 @@ private fun TvDetailContent(
                         .height(40.dp)
                         .focusRequester(playBtnFocus)
                         .focusProperties { up = backBtnFocus }
-                        .tvFocusClickable(shape = RoundedCornerShape(6.dp)) { onPlay(selectedEp, orderedLinesForPlay()) }
+                        .tvFocusClickable(shape = RoundedCornerShape(6.dp), onFocused = { isFocusInEpisodeGrid = false }) { onPlay(selectedEp, orderedLinesForPlay()) }
                         .darkroomButton(selected = true)
                         .padding(horizontal = 8.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     val epLabel = currentEpisodes.find { it.index == selectedEp }?.title
                         ?: "第 ${selectedEp.toString().padStart(2, '0')} 集"
+                    val isResumeHistory = historyEpisodeIndex != null && historyEpisodeIndex == selectedEp
                     Text(
-                        if (hasMultipleEpisodes) "▶ $epLabel" else "▶ 播放 $epLabel",
+                        when {
+                            isResumeHistory -> "▶ 续播 $epLabel"
+                            hasMultipleEpisodes -> "▶ $epLabel"
+                            else -> "▶ 播放 $epLabel"
+                        },
                         color = CineDeckColors.DeepNight,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
@@ -2544,7 +2671,7 @@ private fun TvDetailContent(
                             .weight(1f)
                             .height(40.dp)
                             .focusProperties { up = backBtnFocus }
-                            .tvFocusClickable(shape = RoundedCornerShape(6.dp)) {
+                            .tvFocusClickable(shape = RoundedCornerShape(6.dp), onFocused = { isFocusInEpisodeGrid = false }) {
                                 onSelectEp(latestEp.index)
                                 onPlay(latestEp.index, orderedLinesForPlay())
                             }
@@ -2568,7 +2695,7 @@ private fun TvDetailContent(
                         .height(40.dp)
                         .focusRequester(favBtnFocus)
                         .focusProperties { up = backBtnFocus }
-                        .tvFocusClickable(shape = RoundedCornerShape(6.dp)) { onToggleFavorite() }
+                        .tvFocusClickable(shape = RoundedCornerShape(6.dp), onFocused = { isFocusInEpisodeGrid = false }) { onToggleFavorite() }
                         .darkroomChip(selected = isFavorite)
                         .padding(horizontal = 8.dp),
                     contentAlignment = Alignment.Center
@@ -2622,7 +2749,7 @@ private fun TvDetailContent(
                                     if (idx == 0) Modifier.focusProperties { left = backBtnFocus }
                                     else Modifier
                                 )
-                                .tvFocusClickable(shape = RoundedCornerShape(5.dp)) {
+                                .tvFocusClickable(shape = RoundedCornerShape(5.dp), onFocused = { isFocusInEpisodeGrid = false }) {
                                     activeLineIdx = idx
                                     val firstEp = line.episodes.firstOrNull()?.index ?: 1
                                     if (line.episodes.none { it.index == selectedEp }) {
@@ -2636,7 +2763,7 @@ private fun TvDetailContent(
                         ) {
                             Box(Modifier.size(6.dp).clip(CircleShape).background(if (line.healthy) CineDeckColors.StatusHealthy else CineDeckColors.DarkroomRuby))
                             Text(
-                                text = line.name,
+                                text = "${line.name} · ${line.episodes.size}集",
                                 color = if (active) CineDeckColors.AccentGold else CineDeckColors.TextSecondary,
                                 fontSize = 11.sp,
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
@@ -2698,7 +2825,17 @@ private fun TvDetailContent(
                         Box(
                             modifier = Modifier
                                 .height(28.dp)
-                                .tvFocusClickable(shape = RoundedCornerShape(5.dp)) {
+                                .then(if (active) Modifier.focusRequester(activeGroupTabFocus) else Modifier)
+                                .tvFocusClickable(
+                                    shape = RoundedCornerShape(5.dp),
+                                    onFocused = {
+                                        isFocusInEpisodeGrid = false
+                                        val targetIdx = gIdx * episodeGroupSize
+                                        if (epGridState.firstVisibleItemIndex / episodeGroupSize != gIdx) {
+                                            detailScope.launch { epGridState.scrollToItem(targetIdx) }
+                                        }
+                                    }
+                                ) {
                                     val targetIdx = gIdx * episodeGroupSize
                                     pendingFocusEpGridIdx = targetIdx
                                     detailScope.launch {
@@ -2737,6 +2874,7 @@ private fun TvDetailContent(
             ) {
                 itemsIndexed(displayedEpisodes, key = { _, ep -> ep.index }) { idx, ep ->
                     val isSelected = ep.index == selectedEp
+                    val isWatched = historyEpisodeIndex != null && ep.index < historyEpisodeIndex
                     Box(
                         modifier = Modifier
                             .height(36.dp)
@@ -2748,7 +2886,11 @@ private fun TvDetailContent(
                                 if (idx % 5 == 0) Modifier.focusProperties { left = favBtnFocus }
                                 else Modifier
                             )
-                            .tvFocusClickable(shape = RoundedCornerShape(5.dp)) {
+                            .onFocusChanged { if (!it.isFocused && idx == pendingFocusEpGridIdx) isFocusInEpisodeGrid = false }
+                            .tvFocusClickable(
+                                shape = RoundedCornerShape(5.dp),
+                                onFocused = { isFocusInEpisodeGrid = true }
+                            ) {
                                 onSelectEp(ep.index)
                                 onPlay(ep.index, orderedLinesForPlay())
                             }
@@ -2757,8 +2899,12 @@ private fun TvDetailContent(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = ep.title,
-                            color = if (isSelected) CineDeckColors.DeepNight else CineDeckColors.TextPrimary,
+                            text = if (isWatched && !isSelected) "✓ ${ep.title}" else ep.title,
+                            color = when {
+                                isSelected -> CineDeckColors.DeepNight
+                                isWatched -> CineDeckColors.TextMuted
+                                else -> CineDeckColors.TextPrimary
+                            },
                             fontSize = 11.5.sp,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
@@ -2905,6 +3051,7 @@ private fun TvHistoryContent(
 
 @Composable
 private fun TvLiveContent(
+    isPlayerOpen: Boolean,
     channels: List<IptvChannel>,
     selectedPresetId: String,
     hasCustomUrl: Boolean,
@@ -2916,6 +3063,13 @@ private fun TvLiveContent(
     var favNames by remember { mutableStateOf(IptvRepository.getFavoriteChannelNames(context)) }
     var filterQuery by remember { mutableStateOf("") }
     val epgMap = remember { mutableStateMapOf<String, String>() }
+    val activeGroupFocus = remember { FocusRequester() }
+    var isFocusInChannelList by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = !isPlayerOpen && isFocusInChannelList) {
+        isFocusInChannelList = false
+        runCatching { activeGroupFocus.requestFocus() }
+    }
 
     val groups = remember(channels, favNames) {
         buildList {
@@ -3042,7 +3196,12 @@ private fun TvLiveContent(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(36.dp)
-                                .tvFocusClickable(shape = rowShape, focusScale = 1.03f) {
+                                .then(if (active) Modifier.focusRequester(activeGroupFocus) else Modifier)
+                                .tvFocusClickable(
+                                    shape = rowShape,
+                                    focusScale = 1.03f,
+                                    onFocused = { isFocusInChannelList = false }
+                                ) {
                                     selectedGroup = g
                                     focusedChannelIdx = 0
                                 }
@@ -3099,7 +3258,10 @@ private fun TvLiveContent(
                                 .tvFocusClickable(
                                     shape = rowShape,
                                     focusScale = 1.02f,
-                                    onFocused = { focusedChannelIdx = idx }
+                                    onFocused = {
+                                        isFocusInChannelList = true
+                                        focusedChannelIdx = idx
+                                    }
                                 ) {
                                     focusedChannelIdx = idx
                                     onPlayChannel(visibleChannels, idx)

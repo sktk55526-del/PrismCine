@@ -21,8 +21,8 @@ android {
         applicationId = "com.prismcine.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 26
-        versionName = "1.0.25"
+        versionCode = 27
+        versionName = "1.0.26"
 
         // 在此处填入你自己的私有 JSON 片源菜单地址，打包后即可实现“开箱即用”
         buildConfigField("String", "DEFAULT_SUBSCRIPTION_URL", "\"\"")

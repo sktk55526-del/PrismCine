@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -1138,7 +1139,7 @@ private fun TvHomeContent(
                 LazyRow(
                     modifier = Modifier.weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 1.dp)
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 5.dp)
                 ) {
                     itemsIndexed(recentContinue, key = { _, it -> "cw_${it.siteKey}_${it.id}" }) { cwIdx, item ->
                         val cwShape = RoundedCornerShape(6.dp)
@@ -1768,7 +1769,7 @@ private fun TvLibraryContent(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp)
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 5.dp)
                     ) {
                         items(yearOptions, key = { it }) { yr ->
                             val active = yr == selectedYear
@@ -1791,7 +1792,7 @@ private fun TvLibraryContent(
                     if (selectedGroup != "全部" && visibleSubCategories.isNotEmpty()) {
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp)
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 5.dp)
                         ) {
                             item(key = "all_sub") {
                                 val allSubActive = selectedSubCategory == null
@@ -2369,7 +2370,10 @@ private fun TvDetailContent(
         else emptyList()
     }
     val epGridState = rememberLazyGridState()
+    val epGroupRowState = rememberLazyListState()
     val detailScope = rememberCoroutineScope()
+    var pendingFocusEpGridIdx by remember(movie.id) { mutableIntStateOf(-1) }
+    val targetEpFocus = remember { FocusRequester() }
     val safeEpGroup by remember(episodeGroups) {
         derivedStateOf {
             if (episodeGroups.isEmpty()) 0
@@ -2378,6 +2382,11 @@ private fun TvDetailContent(
     }
     LaunchedEffect(movie.id, activeLineIdx, reverseEpisodes) {
         epGridState.scrollToItem(0)
+    }
+    LaunchedEffect(safeEpGroup, episodeGroups.size) {
+        if (episodeGroups.isNotEmpty()) {
+            runCatching { epGroupRowState.animateScrollToItem(safeEpGroup) }
+        }
     }
 
     // 显式详情页遥控焦点路由（均为常驻节点，零越界风险）：
@@ -2602,7 +2611,7 @@ private fun TvDetailContent(
             if (lines.isNotEmpty()) {
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(vertical = 2.dp)
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
                 ) {
                     itemsIndexed(lines) { idx, line ->
                         val active = idx == activeLineIdx
@@ -2678,8 +2687,9 @@ private fun TvDetailContent(
 
             if (episodeGroups.isNotEmpty()) {
                 LazyRow(
+                    state = epGroupRowState,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    contentPadding = PaddingValues(vertical = 2.dp)
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
                 ) {
                     itemsIndexed(episodeGroups) { gIdx, chunk ->
                         val active = gIdx == safeEpGroup
@@ -2689,7 +2699,17 @@ private fun TvDetailContent(
                             modifier = Modifier
                                 .height(28.dp)
                                 .tvFocusClickable(shape = RoundedCornerShape(5.dp)) {
-                                    detailScope.launch { epGridState.scrollToItem(gIdx * episodeGroupSize) }
+                                    val targetIdx = gIdx * episodeGroupSize
+                                    pendingFocusEpGridIdx = targetIdx
+                                    detailScope.launch {
+                                        epGridState.scrollToItem(targetIdx)
+                                        delay(60)
+                                        runCatching { targetEpFocus.requestFocus() }
+                                        delay(120)
+                                        if (pendingFocusEpGridIdx == targetIdx) {
+                                            pendingFocusEpGridIdx = -1
+                                        }
+                                    }
                                 }
                                 .darkroomChip(selected = active)
                                 .padding(horizontal = 10.dp),
@@ -2712,7 +2732,7 @@ private fun TvDetailContent(
                 columns = GridCells.Fixed(5),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(4.dp),
+                contentPadding = PaddingValues(6.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
                 itemsIndexed(displayedEpisodes, key = { _, ep -> ep.index }) { idx, ep ->
@@ -2720,6 +2740,10 @@ private fun TvDetailContent(
                     Box(
                         modifier = Modifier
                             .height(36.dp)
+                            .then(
+                                if (idx == pendingFocusEpGridIdx) Modifier.focusRequester(targetEpFocus)
+                                else Modifier
+                            )
                             .then(
                                 if (idx % 5 == 0) Modifier.focusProperties { left = favBtnFocus }
                                 else Modifier
@@ -2936,7 +2960,7 @@ private fun TvLiveContent(
             )
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 items(IptvRepository.builtInPresets) { preset ->
@@ -3506,7 +3530,7 @@ private fun TvSettingsContent(
 
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                contentPadding = PaddingValues(vertical = 2.dp)
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
             ) {
                 items(sites) { site ->
                     val selected = site.key == activeSiteKey

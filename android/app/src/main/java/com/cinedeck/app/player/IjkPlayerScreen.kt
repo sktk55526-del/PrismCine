@@ -1,6 +1,8 @@
 package com.cinedeck.app.player
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.PixelFormat
 import android.media.AudioManager
 import android.net.TrafficStats
@@ -12,8 +14,12 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.positionChange
+import kotlin.math.abs
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
@@ -112,6 +118,15 @@ fun IjkPlayerScreen(
     var savedOutroSec by remember(movie.id) { mutableLongStateOf(seriesSkipOutroSec) }
     var introSkippedForEp by remember(movie.id, currentEpIdx) { mutableStateOf(false) }
     var outroTriggeredForEp by remember(movie.id, currentEpIdx) { mutableStateOf(false) }
+    var skipCountdownType by remember(movie.id, currentEpIdx) { mutableStateOf<String?>(null) }
+    var skipCountdownSec by remember(movie.id, currentEpIdx) { mutableIntStateOf(0) }
+    var sleepTimerMode by remember { mutableIntStateOf(0) }
+    var sleepRemainingSec by remember { mutableIntStateOf(0) }
+    var gestureHudLabel by remember { mutableStateOf<String?>(null) }
+    var gestureHudProgress by remember { mutableStateOf<Float?>(null) }
+    var longPressBoostSpeed by remember { mutableStateOf<Float?>(null) }
+    var playerWidthPx by remember { mutableIntStateOf(1) }
+    var playerHeightPx by remember { mutableIntStateOf(1) }
     var pendingResumeSec by remember(movie.id, episodeIndex) {
         mutableDoubleStateOf(if (!isLive && initialPositionSec > 5L) initialPositionSec.toDouble() else 0.0)
     }
@@ -427,10 +442,10 @@ fun IjkPlayerScreen(
                     introSkippedForEp = true
                     toastMessage = "已为您从 ${ijkFormatTime(target)} 续播"
                     runCatching { p.seekTo((target * 1000.0).toLong()) }
-                } else if (!isLive && !introSkippedForEp && savedIntroSec > 5L && dur > savedIntroSec + 15 && pos in 0.5..(savedIntroSec - 2).toDouble()) {
+                } else if (!isLive && !introSkippedForEp && skipCountdownType == null && savedIntroSec > 5L && dur > savedIntroSec + 15 && pos in 0.5..(savedIntroSec - 2).toDouble()) {
                     introSkippedForEp = true
-                    toastMessage = "已按本剧记忆跳过片头"
-                    runCatching { p.seekTo(savedIntroSec * 1000L) }
+                    skipCountdownType = "intro"
+                    skipCountdownSec = 3
                 }
                 if (!isLive && tick % 32 == 0 && pos > 5.0) {
                     onSaveProgress(currentEpIdx, pos.toLong(), dur.toLong())
@@ -449,11 +464,28 @@ fun IjkPlayerScreen(
                         }
                     }
                 }
-                if (!isLive && !outroTriggeredForEp && savedOutroSec > 5L && dur > savedOutroSec + 30 && pos >= dur - savedOutroSec && !isPaused) {
+                if (!isLive && !outroTriggeredForEp && skipCountdownType == null && savedOutroSec > 5L && dur > savedOutroSec + 30 && pos >= dur - savedOutroSec && !isPaused) {
                     outroTriggeredForEp = true
-                    switchToNextEpisode(autoTriggered = true)
+                    if (sleepTimerMode == 1) {
+                        runCatching { p.pause() }
+                        isPaused = true
+                        onSaveProgress(currentEpIdx, pos.toLong(), dur.toLong())
+                        toastMessage = "本集已播完，睡眠定时自动停止"
+                        onBack()
+                    } else {
+                        skipCountdownType = "outro"
+                        skipCountdownSec = 3
+                    }
                 } else if (!isLive && dur > 30.0 && pos >= dur - 1.5 && !isPaused) {
-                    switchToNextEpisode(autoTriggered = true)
+                    if (sleepTimerMode == 1) {
+                        runCatching { p.pause() }
+                        isPaused = true
+                        onSaveProgress(currentEpIdx, pos.toLong(), dur.toLong())
+                        toastMessage = "本集已播完，睡眠定时自动停止"
+                        onBack()
+                    } else {
+                        switchToNextEpisode(autoTriggered = true)
+                    }
                 }
             }
             tick++
@@ -469,8 +501,50 @@ fun IjkPlayerScreen(
         }
     }
 
+    LaunchedEffect(skipCountdownType, skipCountdownSec) {
+        val kind = skipCountdownType ?: return@LaunchedEffect
+        if (skipCountdownSec > 0) {
+            delay(1000L)
+            skipCountdownSec -= 1
+        } else {
+            skipCountdownType = null
+            if (kind == "intro") {
+                runCatching { playerRef.value?.seekTo(savedIntroSec * 1000L) }
+                toastMessage = "已自动跳过片头"
+            } else if (kind == "outro") {
+                if (!switchToNextEpisode(autoTriggered = true)) toastMessage = "已到本剧片尾"
+            }
+        }
+    }
+
+    LaunchedEffect(sleepTimerMode) {
+        if (sleepTimerMode == 2 || sleepTimerMode == 3) {
+            while (sleepRemainingSec > 0) {
+                delay(1000L)
+                sleepRemainingSec -= 1
+            }
+            runCatching { playerRef.value?.pause() }
+            isPaused = true
+            if (!isLive) onSaveProgress(currentEpIdx, positionSec.toLong(), durationSec.toLong())
+            toastMessage = "睡眠定时已到，已自动停止播放"
+            onBack()
+        }
+    }
+
+    LaunchedEffect(gestureHudLabel) {
+        if (gestureHudLabel != null && longPressBoostSpeed == null) {
+            delay(1100L)
+            gestureHudLabel = null
+            gestureHudProgress = null
+        }
+    }
+
     BackHandler(enabled = true) {
         when {
+            skipCountdownType != null -> {
+                skipCountdownType = null
+                toastMessage = "已取消自动跳过"
+            }
             showSourceDrawer -> showSourceDrawer = false
             showEpisodeDrawer -> showEpisodeDrawer = false
             showToolsDrawer -> showToolsDrawer = false
@@ -491,11 +565,160 @@ fun IjkPlayerScreen(
         }
     }
 
+    val hostActivity = remember(context) {
+        var c = context
+        while (c is ContextWrapper) {
+            if (c is Activity) break
+            c = c.baseContext
+        }
+        c as? Activity
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .pointerInput(Unit) { detectTapGestures { showControls = !showControls } }
+            .onSizeChanged {
+                playerWidthPx = it.width.coerceAtLeast(1)
+                playerHeightPx = it.height.coerceAtLeast(1)
+            }
+            .pointerInput(isLive, durationSec) {
+                detectTapGestures(
+                    onTap = { showControls = !showControls },
+                    onDoubleTap = { offset ->
+                        val fracX = offset.x / playerWidthPx.toFloat()
+                        when {
+                            !isLive && durationSec > 5.0 && fracX < 0.30f -> {
+                                playerRef.value?.let { p ->
+                                    val targetMs = (p.currentPosition - 10_000L).coerceAtLeast(0L)
+                                    runCatching { p.seekTo(targetMs) }
+                                }
+                                gestureHudLabel = "⏪ 快退 10 秒"
+                                gestureHudProgress = null
+                            }
+                            !isLive && durationSec > 5.0 && fracX > 0.70f -> {
+                                playerRef.value?.let { p ->
+                                    val targetMs = (p.currentPosition + 10_000L).coerceAtMost((durationSec * 1000.0).toLong())
+                                    runCatching { p.seekTo(targetMs) }
+                                }
+                                gestureHudLabel = "⏩ 快进 10 秒"
+                                gestureHudProgress = null
+                            }
+                            else -> {
+                                isPaused = !isPaused
+                                if (isPaused) runCatching { playerRef.value?.pause() } else runCatching { playerRef.value?.start() }
+                                gestureHudLabel = if (isPaused) "⏸ 已暂停" else "▶ 继续播放"
+                                gestureHudProgress = null
+                            }
+                        }
+                    }
+                )
+            }
+            .pointerInput(isLive, speedIdx) {
+                val boostLevels = listOf(1.25f, 1.5f, 2.0f, 3.0f)
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val startX = down.position.x
+                    val isLeftHalf = startX < playerWidthPx * 0.5f
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var mode = 0
+                    var startBrightness = hostActivity?.window?.attributes?.screenBrightness
+                        ?.takeIf { it in 0f..1f } ?: 0.5f
+                    var startVolFloat = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume.toFloat()
+                    var boostLevelIdx = 2
+                    var boostAccumDx = 0f
+                    val touchSlop = viewConfiguration.touchSlop
+
+                    val initialResult = withTimeoutOrNull(420L) {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) return@withTimeoutOrNull "UP"
+                            val d = change.positionChange()
+                            totalDx += d.x
+                            totalDy += d.y
+                            if (abs(totalDy) > touchSlop && abs(totalDy) > abs(totalDx) * 1.2f) {
+                                mode = if (isLeftHalf) 1 else 2
+                                change.consume()
+                                return@withTimeoutOrNull "VDRAG"
+                            }
+                            if (abs(totalDx) > touchSlop * 1.5f) {
+                                return@withTimeoutOrNull "CANCEL"
+                            }
+                        }
+                        "UP"
+                    }
+
+                    if (initialResult == null && !isLive) {
+                        mode = 3
+                        longPressBoostSpeed = boostLevels[boostLevelIdx]
+                        runCatching { playerRef.value?.setSpeed(boostLevels[boostLevelIdx]) }
+                        gestureHudLabel = "⚡ ${boostLevels[boostLevelIdx]}x 倍速快放（左右滑切换）"
+                        gestureHudProgress = null
+                    }
+
+                    if (mode == 1 || mode == 2 || mode == 3) {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            val d = change.positionChange()
+                            change.consume()
+                            when (mode) {
+                                1 -> {
+                                    val delta = -d.y / (playerHeightPx * 0.65f)
+                                    startBrightness = (startBrightness + delta).coerceIn(0.02f, 1.0f)
+                                    hostActivity?.window?.let { win ->
+                                        val lp = win.attributes
+                                        lp.screenBrightness = startBrightness
+                                        win.attributes = lp
+                                    }
+                                    gestureHudLabel = "☀ 亮度 ${(startBrightness * 100).toInt()}%"
+                                    gestureHudProgress = startBrightness
+                                }
+                                2 -> {
+                                    val delta = -d.y / (playerHeightPx * 0.65f)
+                                    startVolFloat = (startVolFloat + delta).coerceIn(0f, 1f)
+                                    val targetVol = (startVolFloat * maxVolume).toInt().coerceIn(0, maxVolume)
+                                    if (targetVol != currentVolume) {
+                                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
+                                        currentVolume = targetVol
+                                        if (targetVol > 0 && isMuted) { isMuted = false; runCatching { playerRef.value?.setVolume(1f, 1f) } }
+                                    }
+                                    gestureHudLabel = "🔊 音量 ${(startVolFloat * 100).toInt()}%"
+                                    gestureHudProgress = startVolFloat
+                                }
+                                3 -> {
+                                    boostAccumDx += d.x
+                                    val stepPx = (playerWidthPx * 0.12f).coerceAtLeast(60f)
+                                    if (boostAccumDx > stepPx && boostLevelIdx < boostLevels.lastIndex) {
+                                        boostLevelIdx++
+                                        boostAccumDx = 0f
+                                        val spd = boostLevels[boostLevelIdx]
+                                        longPressBoostSpeed = spd
+                                        runCatching { playerRef.value?.setSpeed(spd) }
+                                        gestureHudLabel = "⚡ ${spd}x 倍速快放（左右滑切换）"
+                                    } else if (boostAccumDx < -stepPx && boostLevelIdx > 0) {
+                                        boostLevelIdx--
+                                        boostAccumDx = 0f
+                                        val spd = boostLevels[boostLevelIdx]
+                                        longPressBoostSpeed = spd
+                                        runCatching { playerRef.value?.setSpeed(spd) }
+                                        gestureHudLabel = "⚡ ${spd}x 倍速快放（左右滑切换）"
+                                    }
+                                }
+                            }
+                        }
+                        if (mode == 3) {
+                            longPressBoostSpeed = null
+                            runCatching { playerRef.value?.setSpeed(speeds[speedIdx]) }
+                            gestureHudLabel = null
+                            gestureHudProgress = null
+                        }
+                    }
+                }
+            }
     ) {
         if (!showControls) {
             Box(
@@ -609,6 +832,106 @@ fun IjkPlayerScreen(
                     .padding(horizontal = 18.dp, vertical = 8.dp)
             ) {
                 Text(msg, color = CineDeckColors.TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+
+        gestureHudLabel?.let { hud ->
+            Column(
+                modifier = Modifier
+                    .align(if (longPressBoostSpeed != null) Alignment.TopCenter else Alignment.Center)
+                    .padding(top = if (longPressBoostSpeed != null) 42.dp else 0.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xEB14110F))
+                    .border(1.dp, CineDeckColors.AccentAmber.copy(alpha = 0.75f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(hud, color = CineDeckColors.AccentGold, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
+                gestureHudProgress?.let { prog ->
+                    Box(
+                        modifier = Modifier
+                            .width(136.dp)
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color(0x55FFFFFF))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(prog.coerceIn(0f, 1f))
+                                .fillMaxHeight()
+                                .background(CineDeckColors.AccentAmber)
+                        )
+                    }
+                }
+            }
+        }
+
+        skipCountdownType?.let { kind ->
+            val label = if (kind == "intro") "${skipCountdownSec}s 后自动跳过片头" else "${skipCountdownSec}s 后自动播放下一集"
+            val actLabel = if (kind == "intro") "立即跳过" else "立即下一集"
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 26.dp, bottom = if (showControls) 128.dp else 32.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xEE14110F))
+                    .border(1.dp, CineDeckColors.AccentAmber.copy(alpha = 0.8f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(label, color = CineDeckColors.AccentGold, fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+                Box(
+                    modifier = Modifier
+                        .height(28.dp)
+                        .tvFocusClickable(shape = RoundedCornerShape(5.dp)) {
+                            skipCountdownType = null
+                            if (kind == "intro") {
+                                runCatching { playerRef.value?.seekTo(savedIntroSec * 1000L) }
+                                toastMessage = "已跳过片头"
+                            } else {
+                                if (!switchToNextEpisode(autoTriggered = true)) toastMessage = "已到本剧片尾"
+                            }
+                        }
+                        .darkroomButton(selected = true)
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(actLabel, color = CineDeckColors.DeepNight, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+                Box(
+                    modifier = Modifier
+                        .height(28.dp)
+                        .tvFocusClickable(shape = RoundedCornerShape(5.dp)) {
+                            skipCountdownType = null
+                            toastMessage = "已取消自动跳过"
+                        }
+                        .darkroomButton(selected = false)
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("取消", color = CineDeckColors.TextSecondary, fontSize = 11.sp)
+                }
+            }
+        }
+
+        if (sleepTimerMode > 0) {
+            val sleepText = when (sleepTimerMode) {
+                1 -> "🌙 播完本集停播"
+                else -> "🌙 ${ijkFormatTime(sleepRemainingSec.toDouble())} 后停播"
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = if (showControls) 56.dp else 14.dp, end = 22.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(Color(0xCC14110F))
+                    .border(0.8.dp, CineDeckColors.AccentAmber.copy(alpha = 0.55f), RoundedCornerShape(5.dp))
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text(sleepText, color = CineDeckColors.AccentGold, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace)
             }
         }
 
@@ -813,6 +1136,32 @@ fun IjkPlayerScreen(
                                                 }.darkroomButton(selected = active),
                                                 contentAlignment = Alignment.Center
                                             ) { Text(label, color = if (active) CineDeckColors.DeepNight else CineDeckColors.TextPrimary, fontSize = 10.sp, maxLines = 1) }
+                                        }
+                                    }
+                                }
+                                Text("睡眠定时关闭", color = CineDeckColors.AccentGold, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                    val sleepOpts = listOf(0 to "关闭", 1 to "播完本集", 2 to "30分", 3 to "60分")
+                                    sleepOpts.forEach { (mIdx, mLabel) ->
+                                        val active = sleepTimerMode == mIdx
+                                        Box(
+                                            modifier = Modifier.weight(1f).height(30.dp).tvFocusClickable(shape = RoundedCornerShape(6.dp)) {
+                                                sleepTimerMode = mIdx
+                                                sleepRemainingSec = when (mIdx) {
+                                                    2 -> 30 * 60
+                                                    3 -> 60 * 60
+                                                    else -> 0
+                                                }
+                                                toastMessage = when (mIdx) {
+                                                    0 -> "已关闭睡眠定时"
+                                                    1 -> "已开启：播完本集自动停止"
+                                                    2 -> "已开启：30 分钟后自动停止"
+                                                    else -> "已开启：60 分钟后自动停止"
+                                                }
+                                            }.darkroomButton(selected = active),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(mLabel, color = if (active) CineDeckColors.DeepNight else CineDeckColors.TextPrimary, fontSize = 10.sp, maxLines = 1)
                                         }
                                     }
                                 }

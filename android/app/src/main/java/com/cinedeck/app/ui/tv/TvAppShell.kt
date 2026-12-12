@@ -375,18 +375,20 @@ fun TvAppShell(
         }
     }
 
-    LaunchedEffect(activeTab) {
-        if (activeTab == TvTab.Library) {
-            configuredSites = repo.getConfiguredSites()
-            activeSiteKey = repo.activeSiteKey ?: configuredSites.firstOrNull()?.key
-            if (categories.size <= 1) {
-                categories = repo.loadCategories()
+    LaunchedEffect(activeTab, isPlayerOpen) {
+        if (!isPlayerOpen) {
+            if (activeTab == TvTab.Home || activeTab == TvTab.History) {
+                delay(250)
+                historyMovies = repo.loadWatchHistory()
+                favoriteMovies = repo.loadFavorites()
             }
-        } else if (activeTab == TvTab.History) {
-            historyMovies = repo.loadWatchHistory()
-            favoriteMovies = repo.loadFavorites()
-            configuredSites = repo.getConfiguredSites()
-            activeSiteKey = repo.activeSiteKey ?: configuredSites.firstOrNull()?.key
+            if (activeTab == TvTab.Library || activeTab == TvTab.History) {
+                configuredSites = repo.getConfiguredSites()
+                activeSiteKey = repo.activeSiteKey ?: configuredSites.firstOrNull()?.key
+                if (activeTab == TvTab.Library && categories.size <= 1) {
+                    categories = repo.loadCategories()
+                }
+            }
         }
     }
 
@@ -565,12 +567,14 @@ fun TvAppShell(
             when (activeTab) {
                 TvTab.Home -> TvHomeContent(
                     movies = movies,
+                    historyMovies = historyMovies,
                     activeBoard = homeBoard,
                     onSelectBoard = { switchHomeBoard(it) },
                     focusedIndex = navState.focusedIndex,
                     onFocusChange = { navState.focusedIndex = it },
                     onOpenDetail = { movie -> navState.openDetail(movie) },
-                    onPlay = { onPlayMovie(it, 1) }
+                    onPlay = { onPlayMovie(it, 1) },
+                    onResumeHistory = { m -> onPlayMovie(m, m.episodeCount.coerceAtLeast(1)) }
                 )
 
                 TvTab.Live -> TvLiveContent(
@@ -1097,19 +1101,113 @@ fun TvAppShell(
 @Composable
 private fun TvHomeContent(
     movies: List<UiMovie>,
+    historyMovies: List<UiMovie>,
     activeBoard: String,
     onSelectBoard: (String) -> Unit,
     focusedIndex: Int,
     onFocusChange: (Int) -> Unit,
     onOpenDetail: (UiMovie) -> Unit,
-    onPlay: (UiMovie) -> Unit
+    onPlay: (UiMovie) -> Unit,
+    onResumeHistory: (UiMovie) -> Unit
 ) {
     val boards = remember { listOf("豆瓣热门", "豆瓣热剧", "豆瓣动漫", "豆瓣综艺", "站内最新") }
     val hero = movies.getOrNull(focusedIndex) ?: return
+    val recentContinue = remember(historyMovies) { historyMovies.take(6) }
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        // 首页顶部「继续观看」横条（有观影记录时显示，按一下直达上次播放秒数）
+        if (recentContinue.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "CONTINUE · 继续观看",
+                    color = CineDeckColors.AccentGold,
+                    fontSize = 10.5.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.SemiBold
+                )
+                LazyRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp)
+                ) {
+                    items(recentContinue, key = { "cw_${it.siteKey}_${it.id}" }) { item ->
+                        val cwShape = RoundedCornerShape(6.dp)
+                        val pct = item.progressPercent.coerceIn(0, 100)
+                        Box(
+                            modifier = Modifier
+                                .width(204.dp)
+                                .height(46.dp)
+                                .tvFocusClickable(shape = cwShape, focusScale = 1.03f, borderWidth = 1.5.dp) {
+                                    onResumeHistory(item)
+                                }
+                                .clip(cwShape)
+                                .background(CineDeckColors.FilmSurface)
+                                .border(1.dp, CineDeckColors.HairlineBorder, cwShape)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 7.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(26.dp)
+                                        .height(34.dp)
+                                        .clip(RoundedCornerShape(3.dp))
+                                        .background(Color(item.accentHex))
+                                ) {
+                                    CinePosterImage(url = item.posterUrl, contentDescription = item.title, modifier = Modifier.fillMaxSize())
+                                }
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = item.title,
+                                        color = CineDeckColors.TextPrimary,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val epNote = if (item.episodeCount > 1) "第${item.episodeCount}集 · " else ""
+                                    val timeNote = item.lastTimeText.substringBefore("/").trim().ifBlank { "${pct}%" }
+                                    Text(
+                                        text = "▶ ${epNote}$timeNote",
+                                        color = CineDeckColors.AccentGold,
+                                        fontSize = 9.5.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (pct > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .fillMaxWidth()
+                                        .height(2.dp)
+                                        .background(Color(0x44FFFFFF))
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(pct / 100f)
+                                            .fillMaxHeight()
+                                            .background(CineDeckColors.AccentAmber)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // 全幅无边框电影剧照 Hero（右侧电影剧照自然羽化融进暖炭暗房画布，完全无盒感）
         Box(
             modifier = Modifier
@@ -1800,55 +1898,123 @@ private fun TvSearchContent(
     onOpenDetail: (UiMovie) -> Unit
 ) {
     val hotKeywords = listOf("三体", "沙丘", "庆余年", "柯南", "海贼王", "凡人修仙传")
+    val pinyinSuggestions = remember {
+        listOf(
+            "ZT" to "遮天", "ST" to "三体", "SQ" to "沙丘", "QYN" to "庆余年",
+            "KN" to "柯南", "HZW" to "海贼王", "FRXXZ" to "凡人修仙传",
+            "WMSJ" to "完美世界", "DLDL" to "斗罗大陆", "DPCQ" to "斗破苍穹",
+            "XN" to "仙逆", "JL" to "剑来", "TGM" to "吞噬星空", "TSXK" to "吞噬星空",
+            "KB" to "狂飙", "FH" to "繁花", "LLG" to "流浪地球", "LLDQ" to "流浪地球",
+            "NZ" to "哪吒", "XYY" to "西游记", "XYJ" to "西游记", "HYRZ" to "火影忍者",
+            "JZ" to "咒术回战", "ZSHZ" to "咒术回战", "GMZR" to "鬼灭之刃",
+            "JJS" to "进击的巨人", "JJDJR" to "进击的巨人", "SGY" to "三国演义",
+            "XAJH" to "笑傲江湖", "TLBB" to "天龙八部", "SDYX" to "射雕英雄传",
+            "ZSY" to "甄嬛传", "ZHZ" to "甄嬛传", "LYB" to "琅琊榜",
+            "CQL" to "陈情令", "CYL" to "长相思", "CXS" to "长相思",
+            "MGY" to "玫瑰的故事", "MGDS" to "玫瑰的故事", "SXZ" to "师兄啊师兄",
+            "BZZ" to "不良人", "BLR" to "不良人", "WGG" to "武庚纪", "WGJ" to "武庚纪",
+            "YY" to "永夜星河", "YYXH" to "永夜星河", "DDFG" to "大奉打更人", "DFDGR" to "大奉打更人",
+            "SHZ" to "水浒传", "HLM" to "红楼梦", "WDB" to "我的阿勒泰", "WDALT" to "我的阿勒泰"
+        )
+    }
     var localHistory by remember(searchHistory) { mutableStateOf(searchHistory) }
+    var leftModeKeyboard by remember { mutableStateOf(true) }
+    val keyboardKeys = remember {
+        listOf(
+            "A", "B", "C", "D", "E", "F",
+            "G", "H", "I", "J", "K", "L",
+            "M", "N", "O", "P", "Q", "R",
+            "S", "T", "U", "V", "W", "X",
+            "Y", "Z", "1", "2", "3", "4",
+            "5", "6", "7", "8", "9", "0"
+        )
+    }
+    val matchedInitialTitles = remember(query) {
+        val q = query.trim().uppercase()
+        if (q.isEmpty() || !q.all { it in 'A'..'Z' || it in '0'..'9' }) emptyList()
+        else pinyinSuggestions
+            .filter { (abbr, _) -> abbr.startsWith(q) || abbr.contains(q) }
+            .map { it.second }
+            .distinct()
+            .take(4)
+    }
 
-    // 柯达暗房两栏全站搜索：左窄栏（196dp 扫码打字 + 热搜 + 历史）/ 右宽栏（搜索栏 + 5 列接触印相多源结果）
+    // 柯达暗房两栏全站搜索：左栏（内置首字母遥控键盘 / 扫码热搜切换）+ 右栏（搜索栏 + 4 列接触印相多源结果）
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize()) {
-        // 左侧精简窄边栏（腾出更多宽度给右侧 5 列海报）
+        // 左侧操控栏（236dp：遥控键盘 / 扫码热搜双模式）
         Column(
             modifier = Modifier
-                .width(196.dp)
+                .width(236.dp)
                 .fillMaxHeight()
                 .darkroomPanel()
                 .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text("LAN · 扫码打字", color = CineDeckColors.AccentGold, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .tvFocusClickable(shape = RoundedCornerShape(6.dp), focusScale = 1.02f) { onExpandQr(lanRemoteUrl) }
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0x8814110F))
-                    .border(1.dp, CineDeckColors.HairlineBorder, RoundedCornerShape(6.dp))
-                    .padding(8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                QrCodeImage(content = lanRemoteUrl, size = 86.dp)
-                Text(lanRemoteUrl, color = CineDeckColors.AccentGold, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("扫码或按 OK 放大", color = CineDeckColors.TextMuted, fontSize = 9.5.sp)
+            // 模式切换：遥控键盘 | 扫码/热搜
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(28.dp)
+                        .tvFocusClickable(shape = RoundedCornerShape(5.dp)) { leftModeKeyboard = true }
+                        .darkroomChip(selected = leftModeKeyboard),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "⌨ 遥控键盘",
+                        color = if (leftModeKeyboard) CineDeckColors.AccentGold else CineDeckColors.TextSecondary,
+                        fontSize = 10.5.sp,
+                        fontWeight = if (leftModeKeyboard) FontWeight.SemiBold else FontWeight.Normal
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(28.dp)
+                        .tvFocusClickable(shape = RoundedCornerShape(5.dp)) { leftModeKeyboard = false }
+                        .darkroomChip(selected = !leftModeKeyboard),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "扫码 / 热搜",
+                        color = if (!leftModeKeyboard) CineDeckColors.AccentGold else CineDeckColors.TextSecondary,
+                        fontSize = 10.5.sp,
+                        fontWeight = if (!leftModeKeyboard) FontWeight.SemiBold else FontWeight.Normal
+                    )
+                }
             }
 
-            Text("HOT · 大家都在搜", color = CineDeckColors.AccentGold, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                hotKeywords.chunked(2).forEach { rowKws ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                        rowKws.forEach { kw ->
-                            val active = query == kw
+            if (leftModeKeyboard) {
+                Text(
+                    "首字母联想（如 ZT→遮天 · ST→三体）",
+                    color = CineDeckColors.TextMuted,
+                    fontSize = 9.5.sp,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                // 首字母联想结果条
+                if (matchedInitialTitles.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        matchedInitialTitles.take(3).forEach { title ->
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(28.dp)
-                                    .tvFocusClickable(shape = RoundedCornerShape(5.dp)) { onSubmitSearch(kw) }
-                                    .darkroomChip(selected = active)
+                                    .height(26.dp)
+                                    .tvFocusClickable(shape = RoundedCornerShape(4.dp)) { onSubmitSearch(title) }
+                                    .darkroomChip(selected = true)
                                     .padding(horizontal = 4.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    kw,
-                                    color = if (active) CineDeckColors.AccentGold else CineDeckColors.TextSecondary,
+                                    title,
+                                    color = CineDeckColors.AccentGold,
                                     fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1856,38 +2022,173 @@ private fun TvSearchContent(
                         }
                     }
                 }
-            }
 
-            if (localHistory.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("RECENT · 最近搜索", color = CineDeckColors.TextMuted, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                    Box(
-                        modifier = Modifier
-                            .tvFocusClickable(shape = RoundedCornerShape(4.dp)) {
-                                localHistory = emptyList()
-                                onClearHistory()
+                // 6×6 内置 A-Z + 0-9 遥控键盘
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
+                    keyboardKeys.chunked(6).forEach { rowKeys ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
+                            rowKeys.forEach { keyChar ->
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(29.dp)
+                                        .tvFocusClickable(shape = RoundedCornerShape(4.dp), focusScale = 1.06f) {
+                                            onQueryChange(query + keyChar)
+                                        }
+                                        .darkroomChip(false),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        keyChar,
+                                        color = CineDeckColors.TextPrimary,
+                                        fontSize = 11.5.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
                             }
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
-                        Text("清空", color = CineDeckColors.TextMuted, fontSize = 10.sp)
+                        }
                     }
                 }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.weight(1f)) {
-                    items(localHistory) { hist ->
+
+                // 退格 / 清空 / 立即搜索
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(30.dp)
+                            .tvFocusClickable(shape = RoundedCornerShape(5.dp)) {
+                                if (query.isNotEmpty()) onQueryChange(query.dropLast(1))
+                            }
+                            .darkroomChip(false),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("⌫ 退格", color = CineDeckColors.TextPrimary, fontSize = 10.5.sp)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(0.8f)
+                            .height(30.dp)
+                            .tvFocusClickable(shape = RoundedCornerShape(5.dp)) { onQueryChange("") }
+                            .darkroomChip(false),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("清空", color = CineDeckColors.TextSecondary, fontSize = 10.5.sp)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1.2f)
+                            .height(30.dp)
+                            .tvFocusClickable(shape = RoundedCornerShape(5.dp), enabled = !isSearching) {
+                                val target = matchedInitialTitles.firstOrNull() ?: query
+                                if (target.isNotBlank()) onSubmitSearch(target)
+                            }
+                            .darkroomButton(selected = true),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("搜索", color = CineDeckColors.DeepNight, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                // 底部快捷热词（2 个一排）
+                Text("HOT · 快捷热搜", color = CineDeckColors.AccentGold, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace)
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    hotKeywords.take(4).chunked(2).forEach { rowKws ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
+                            rowKws.forEach { kw ->
+                                val active = query == kw
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(25.dp)
+                                        .tvFocusClickable(shape = RoundedCornerShape(4.dp)) { onSubmitSearch(kw) }
+                                        .darkroomChip(selected = active)
+                                        .padding(horizontal = 4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(kw, color = if (active) CineDeckColors.AccentGold else CineDeckColors.TextSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Text("LAN · 扫码打字", color = CineDeckColors.AccentGold, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvFocusClickable(shape = RoundedCornerShape(6.dp), focusScale = 1.02f) { onExpandQr(lanRemoteUrl) }
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0x8814110F))
+                        .border(1.dp, CineDeckColors.HairlineBorder, RoundedCornerShape(6.dp))
+                        .padding(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    QrCodeImage(content = lanRemoteUrl, size = 86.dp)
+                    Text(lanRemoteUrl, color = CineDeckColors.AccentGold, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("扫码或按 OK 放大", color = CineDeckColors.TextMuted, fontSize = 9.5.sp)
+                }
+
+                Text("HOT · 大家都在搜", color = CineDeckColors.AccentGold, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    hotKeywords.chunked(2).forEach { rowKws ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            rowKws.forEach { kw ->
+                                val active = query == kw
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(28.dp)
+                                        .tvFocusClickable(shape = RoundedCornerShape(5.dp)) { onSubmitSearch(kw) }
+                                        .darkroomChip(selected = active)
+                                        .padding(horizontal = 4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        kw,
+                                        color = if (active) CineDeckColors.AccentGold else CineDeckColors.TextSecondary,
+                                        fontSize = 10.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (localHistory.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("RECENT · 最近搜索", color = CineDeckColors.TextMuted, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .height(28.dp)
-                                .tvFocusClickable(shape = RoundedCornerShape(5.dp)) { onSubmitSearch(hist) }
-                                .darkroomChip(false)
-                                .padding(horizontal = 10.dp),
-                            contentAlignment = Alignment.CenterStart
+                                .tvFocusClickable(shape = RoundedCornerShape(4.dp)) {
+                                    localHistory = emptyList()
+                                    onClearHistory()
+                                }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
                         ) {
-                            Text(hist, color = CineDeckColors.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("清空", color = CineDeckColors.TextMuted, fontSize = 10.sp)
+                        }
+                    }
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.weight(1f)) {
+                        items(localHistory) { hist ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(28.dp)
+                                    .tvFocusClickable(shape = RoundedCornerShape(5.dp)) { onSubmitSearch(hist) }
+                                    .darkroomChip(false)
+                                    .padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                Text(hist, color = CineDeckColors.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
                 }
@@ -1907,7 +2208,7 @@ private fun TvSearchContent(
                 TvClickToEditTextField(
                     value = query,
                     onValueChange = onQueryChange,
-                    placeholder = "输入片名或左侧手机扫码打字搜片...",
+                    placeholder = "输入片名、左侧按首字母(如 ZT)或扫码搜片...",
                     placeholderFontSize = 12.5.sp,
                     imeAction = ImeAction.Search,
                     onImeSubmit = { onSubmitSearch(query) },
@@ -1916,7 +2217,10 @@ private fun TvSearchContent(
                 Box(
                     modifier = Modifier
                         .height(48.dp)
-                        .tvFocusClickable(shape = RoundedCornerShape(6.dp), enabled = !isSearching) { onSubmitSearch(query) }
+                        .tvFocusClickable(shape = RoundedCornerShape(6.dp), enabled = !isSearching) {
+                            val target = matchedInitialTitles.firstOrNull() ?: query
+                            onSubmitSearch(target)
+                        }
                         .darkroomButton(selected = true)
                         .padding(horizontal = 22.dp),
                     contentAlignment = Alignment.Center
@@ -1933,7 +2237,7 @@ private fun TvSearchContent(
             Text(searchHint, color = CineDeckColors.AccentGold, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
 
             LazyVerticalGrid(
-                columns = GridCells.Fixed(5),
+                columns = GridCells.Fixed(4),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(4.dp),
@@ -2048,6 +2352,14 @@ private fun TvDetailContent(
     val latestEp = currentEpisodes.lastOrNull()
     val hasMultipleEpisodes = currentEpisodes.size > 1 && latestEp != null
     val displayedEpisodes = if (reverseEpisodes) currentEpisodes.asReversed() else currentEpisodes
+    val episodeGroupSize = 50
+    val episodeGroups = remember(displayedEpisodes) {
+        if (displayedEpisodes.size > episodeGroupSize) displayedEpisodes.chunked(episodeGroupSize)
+        else emptyList()
+    }
+    var activeEpGroup by remember(movie.id, activeLineIdx, reverseEpisodes) { mutableIntStateOf(0) }
+    val safeEpGroup = if (episodeGroups.isEmpty()) 0 else activeEpGroup.coerceIn(0, episodeGroups.lastIndex)
+    val visibleEpisodes = if (episodeGroups.isEmpty()) displayedEpisodes else episodeGroups[safeEpGroup]
 
     // 柯达 35mm 左右双栏胶片档案详情页（左 42% 影片档案卡 · 右 58% 聚合线路与 5 列选集矩阵）
     Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxSize()) {
@@ -2321,6 +2633,35 @@ private fun TvDetailContent(
                 }
             }
 
+            if (episodeGroups.isNotEmpty()) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    contentPadding = PaddingValues(vertical = 2.dp)
+                ) {
+                    itemsIndexed(episodeGroups) { gIdx, chunk ->
+                        val active = gIdx == safeEpGroup
+                        val firstIdx = chunk.firstOrNull()?.index ?: (gIdx * episodeGroupSize + 1)
+                        val lastIdx = chunk.lastOrNull()?.index ?: ((gIdx + 1) * episodeGroupSize)
+                        Box(
+                            modifier = Modifier
+                                .height(28.dp)
+                                .tvFocusClickable(shape = RoundedCornerShape(5.dp)) { activeEpGroup = gIdx }
+                                .darkroomChip(selected = active)
+                                .padding(horizontal = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "$firstIdx-$lastIdx",
+                                color = if (active) CineDeckColors.AccentGold else CineDeckColors.TextSecondary,
+                                fontSize = 10.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                        }
+                    }
+                }
+            }
+
             LazyVerticalGrid(
                 columns = GridCells.Fixed(5),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2328,7 +2669,7 @@ private fun TvDetailContent(
                 contentPadding = PaddingValues(4.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(displayedEpisodes, key = { it.index }) { ep ->
+                items(visibleEpisodes, key = { it.index }) { ep ->
                     val isSelected = ep.index == selectedEp
                     Box(
                         modifier = Modifier

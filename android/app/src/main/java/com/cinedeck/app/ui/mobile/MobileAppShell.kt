@@ -57,6 +57,7 @@ import com.cinedeck.app.ui.theme.darkroomChip
 import com.cinedeck.app.ui.theme.darkroomPanel
 import com.cinedeck.app.update.AppUpdater
 import com.cinedeck.app.update.ReleaseUpdateInfo
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 enum class MobileTab(val label: String) {
@@ -223,12 +224,18 @@ fun MobileAppShell(
         }
     }
 
-    LaunchedEffect(activeTab) {
-        if (activeTab == MobileTab.Library) {
-            sites = repo.getConfiguredSites()
-            activeSiteKey = repo.activeSiteKey ?: sites.firstOrNull()?.key
-            if (categories.size <= 1) {
-                categories = repo.loadCategories()
+    LaunchedEffect(activeTab, isPlayerOpen) {
+        if (!isPlayerOpen) {
+            if (activeTab == MobileTab.Home) {
+                delay(250)
+                historyMovies = repo.loadWatchHistory()
+                favoriteMovies = repo.loadFavorites()
+            } else if (activeTab == MobileTab.Library) {
+                sites = repo.getConfiguredSites()
+                activeSiteKey = repo.activeSiteKey ?: sites.firstOrNull()?.key
+                if (categories.size <= 1) {
+                    categories = repo.loadCategories()
+                }
             }
         }
     }
@@ -286,9 +293,11 @@ fun MobileAppShell(
                     MobileTab.Home -> MobileHomeContent(
                         homeBoard = homeBoard,
                         movies = homeMovies,
+                        historyMovies = historyMovies,
                         onSelectBoard = { switchHomeBoard(it) },
                         onOpenDetail = { detailMovie = it },
-                        onQuickPlay = { onPlayMovie(it, 1) }
+                        onQuickPlay = { onPlayMovie(it, 1) },
+                        onResumeHistory = { m -> onPlayMovie(m, m.episodeCount.coerceAtLeast(1)) }
                     )
 
                     MobileTab.Library -> {
@@ -551,12 +560,15 @@ fun MobileAppShell(
 private fun MobileHomeContent(
     homeBoard: String,
     movies: List<UiMovie>,
+    historyMovies: List<UiMovie>,
     onSelectBoard: (String) -> Unit,
     onOpenDetail: (UiMovie) -> Unit,
-    onQuickPlay: (UiMovie) -> Unit
+    onQuickPlay: (UiMovie) -> Unit,
+    onResumeHistory: (UiMovie) -> Unit
 ) {
     val boards = remember { listOf("豆瓣热门", "豆瓣热剧", "豆瓣动漫", "豆瓣综艺", "站内最新") }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize().padding(top = 10.dp)) {
+    val recentContinue = remember(historyMovies) { historyMovies.take(6) }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize().padding(top = 10.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Image(
@@ -587,6 +599,87 @@ private fun MobileHomeContent(
                         fontSize = 12.sp,
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
                     )
+                }
+            }
+        }
+
+        // 首页「继续观看」横卡（有观影记录时显示，点击直接续播）
+        if (recentContinue.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "继续观看",
+                    color = CineDeckColors.AccentGold,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(recentContinue, key = { "mcw_${it.siteKey}_${it.id}" }) { item ->
+                        val cwShape = RoundedCornerShape(10.dp)
+                        val pct = item.progressPercent.coerceIn(0, 100)
+                        Box(
+                            modifier = Modifier
+                                .width(178.dp)
+                                .height(54.dp)
+                                .clip(cwShape)
+                                .background(CineDeckColors.FilmSurface)
+                                .border(1.dp, CineDeckColors.HairlineBorder, cwShape)
+                                .clickable { onResumeHistory(item) }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(30.dp)
+                                        .height(40.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(Color(item.accentHex))
+                                ) {
+                                    CinePosterImage(url = item.posterUrl, contentDescription = item.title, modifier = Modifier.fillMaxSize())
+                                }
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = item.title,
+                                        color = CineDeckColors.TextPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val epNote = if (item.episodeCount > 1) "第${item.episodeCount}集 · " else ""
+                                    val timeNote = item.lastTimeText.substringBefore("/").trim().ifBlank { "${pct}%" }
+                                    Text(
+                                        text = "▶ ${epNote}$timeNote",
+                                        color = CineDeckColors.AccentGold,
+                                        fontSize = 10.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (pct > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .fillMaxWidth()
+                                        .height(2.dp)
+                                        .background(Color(0x44FFFFFF))
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(pct / 100f)
+                                            .fillMaxHeight()
+                                            .background(CineDeckColors.AccentAmber)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1128,6 +1221,14 @@ private fun MobileDetailScreen(
     val latestEp = episodes.lastOrNull()
     val hasMultipleEpisodes = episodes.size > 1 && latestEp != null
     val displayedEpisodes = if (reverseEpisodes) episodes.asReversed() else episodes
+    val episodeGroupSize = 50
+    val episodeGroups = remember(displayedEpisodes) {
+        if (displayedEpisodes.size > episodeGroupSize) displayedEpisodes.chunked(episodeGroupSize)
+        else emptyList()
+    }
+    var activeEpGroup by remember(movie.id, activeLineIdx, reverseEpisodes) { mutableIntStateOf(0) }
+    val safeEpGroup = if (episodeGroups.isEmpty()) 0 else activeEpGroup.coerceIn(0, episodeGroups.lastIndex)
+    val visibleEpisodes = if (episodeGroups.isEmpty()) displayedEpisodes else episodeGroups[safeEpGroup]
 
     fun orderedLinesForPlay(): List<UiPlayLine> {
         if (activeLineIdx !in lines.indices) return lines
@@ -1286,13 +1387,38 @@ private fun MobileDetailScreen(
                 }
             }
         }
+        if (episodeGroups.isNotEmpty()) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                itemsIndexed(episodeGroups) { gIdx, chunk ->
+                    val active = gIdx == safeEpGroup
+                    val firstIdx = chunk.firstOrNull()?.index ?: (gIdx * episodeGroupSize + 1)
+                    val lastIdx = chunk.lastOrNull()?.index ?: ((gIdx + 1) * episodeGroupSize)
+                    Box(
+                        modifier = Modifier
+                            .height(28.dp)
+                            .darkroomChip(selected = active)
+                            .clickable { activeEpGroup = gIdx }
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "$firstIdx-$lastIdx",
+                            color = if (active) CineDeckColors.AccentGold else CineDeckColors.TextSecondary,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                    }
+                }
+            }
+        }
         LazyVerticalGrid(
             columns = GridCells.Fixed(4),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.weight(1f)
         ) {
-            items(displayedEpisodes, key = { it.index }) { ep ->
+            items(visibleEpisodes, key = { it.index }) { ep ->
                 Box(
                     modifier = Modifier
                         .height(38.dp)

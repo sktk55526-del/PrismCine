@@ -2368,9 +2368,17 @@ private fun TvDetailContent(
         if (displayedEpisodes.size > episodeGroupSize) displayedEpisodes.chunked(episodeGroupSize)
         else emptyList()
     }
-    var activeEpGroup by remember(movie.id, activeLineIdx, reverseEpisodes) { mutableIntStateOf(0) }
-    val safeEpGroup = if (episodeGroups.isEmpty()) 0 else activeEpGroup.coerceIn(0, episodeGroups.lastIndex)
-    val visibleEpisodes = if (episodeGroups.isEmpty()) displayedEpisodes else episodeGroups[safeEpGroup]
+    val epGridState = rememberLazyGridState()
+    val detailScope = rememberCoroutineScope()
+    val safeEpGroup by remember(episodeGroups) {
+        derivedStateOf {
+            if (episodeGroups.isEmpty()) 0
+            else (epGridState.firstVisibleItemIndex / episodeGroupSize).coerceIn(0, episodeGroups.lastIndex)
+        }
+    }
+    LaunchedEffect(movie.id, activeLineIdx, reverseEpisodes) {
+        epGridState.scrollToItem(0)
+    }
 
     // 显式详情页遥控焦点路由（均为常驻节点，零越界风险）：
     // 1) 进入详情页默认聚焦「▶ 第01集」主操作钮
@@ -2675,18 +2683,20 @@ private fun TvDetailContent(
                 ) {
                     itemsIndexed(episodeGroups) { gIdx, chunk ->
                         val active = gIdx == safeEpGroup
-                        val firstIdx = chunk.firstOrNull()?.index ?: (gIdx * episodeGroupSize + 1)
-                        val lastIdx = chunk.lastOrNull()?.index ?: ((gIdx + 1) * episodeGroupSize)
+                        val firstNum = chunk.firstOrNull()?.let { Regex("\\d+").find(it.title)?.value?.toIntOrNull() ?: it.index } ?: (gIdx * episodeGroupSize + 1)
+                        val lastNum = chunk.lastOrNull()?.let { Regex("\\d+").find(it.title)?.value?.toIntOrNull() ?: it.index } ?: ((gIdx + 1) * episodeGroupSize)
                         Box(
                             modifier = Modifier
                                 .height(28.dp)
-                                .tvFocusClickable(shape = RoundedCornerShape(5.dp)) { activeEpGroup = gIdx }
+                                .tvFocusClickable(shape = RoundedCornerShape(5.dp)) {
+                                    detailScope.launch { epGridState.scrollToItem(gIdx * episodeGroupSize) }
+                                }
                                 .darkroomChip(selected = active)
                                 .padding(horizontal = 10.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "$firstIdx-$lastIdx",
+                                text = "$firstNum-$lastNum",
                                 color = if (active) CineDeckColors.AccentGold else CineDeckColors.TextSecondary,
                                 fontSize = 10.5.sp,
                                 fontFamily = FontFamily.Monospace,
@@ -2698,13 +2708,14 @@ private fun TvDetailContent(
             }
 
             LazyVerticalGrid(
+                state = epGridState,
                 columns = GridCells.Fixed(5),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(4.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                itemsIndexed(visibleEpisodes, key = { _, ep -> ep.index }) { idx, ep ->
+                itemsIndexed(displayedEpisodes, key = { _, ep -> ep.index }) { idx, ep ->
                     val isSelected = ep.index == selectedEp
                     Box(
                         modifier = Modifier

@@ -1226,9 +1226,16 @@ private fun MobileDetailScreen(
         if (displayedEpisodes.size > episodeGroupSize) displayedEpisodes.chunked(episodeGroupSize)
         else emptyList()
     }
-    var activeEpGroup by remember(movie.id, activeLineIdx, reverseEpisodes) { mutableIntStateOf(0) }
-    val safeEpGroup = if (episodeGroups.isEmpty()) 0 else activeEpGroup.coerceIn(0, episodeGroups.lastIndex)
-    val visibleEpisodes = if (episodeGroups.isEmpty()) displayedEpisodes else episodeGroups[safeEpGroup]
+    val epGridState = rememberLazyGridState()
+    val safeEpGroup by remember(episodeGroups) {
+        derivedStateOf {
+            if (episodeGroups.isEmpty()) 0
+            else (epGridState.firstVisibleItemIndex / episodeGroupSize).coerceIn(0, episodeGroups.lastIndex)
+        }
+    }
+    LaunchedEffect(movie.id, activeLineIdx, reverseEpisodes) {
+        epGridState.scrollToItem(0)
+    }
 
     fun orderedLinesForPlay(): List<UiPlayLine> {
         if (activeLineIdx !in lines.indices) return lines
@@ -1391,18 +1398,18 @@ private fun MobileDetailScreen(
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 itemsIndexed(episodeGroups) { gIdx, chunk ->
                     val active = gIdx == safeEpGroup
-                    val firstIdx = chunk.firstOrNull()?.index ?: (gIdx * episodeGroupSize + 1)
-                    val lastIdx = chunk.lastOrNull()?.index ?: ((gIdx + 1) * episodeGroupSize)
+                    val firstNum = chunk.firstOrNull()?.let { Regex("\\d+").find(it.title)?.value?.toIntOrNull() ?: it.index } ?: (gIdx * episodeGroupSize + 1)
+                    val lastNum = chunk.lastOrNull()?.let { Regex("\\d+").find(it.title)?.value?.toIntOrNull() ?: it.index } ?: ((gIdx + 1) * episodeGroupSize)
                     Box(
                         modifier = Modifier
                             .height(28.dp)
                             .darkroomChip(selected = active)
-                            .clickable { activeEpGroup = gIdx }
+                            .clickable { scope.launch { epGridState.scrollToItem(gIdx * episodeGroupSize) } }
                             .padding(horizontal = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "$firstIdx-$lastIdx",
+                            text = "$firstNum-$lastNum",
                             color = if (active) CineDeckColors.AccentGold else CineDeckColors.TextSecondary,
                             fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace,
@@ -1413,12 +1420,13 @@ private fun MobileDetailScreen(
             }
         }
         LazyVerticalGrid(
+            state = epGridState,
             columns = GridCells.Fixed(4),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.weight(1f)
         ) {
-            items(visibleEpisodes, key = { it.index }) { ep ->
+            items(displayedEpisodes, key = { it.index }) { ep ->
                 Box(
                     modifier = Modifier
                         .height(38.dp)

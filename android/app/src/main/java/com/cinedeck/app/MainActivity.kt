@@ -164,6 +164,7 @@ class MainActivity : ComponentActivity() {
                             onSaveSeriesSkipIntro = { sec -> repo.setSeriesSkipIntro(playing.first.title, sec) },
                             onSaveSeriesSkipOutro = { secFromEnd -> repo.setSeriesSkipOutro(playing.first.title, secFromEnd) },
                             onSaveProgress = { ep, pos, dur ->
+                                tvNavState.selectedEpisode = ep
                                 repo.saveWatchProgress(playing.first, ep, pos, dur)
                             },
                             onLoadCrossSiteLines = crossLoader,
@@ -184,6 +185,7 @@ class MainActivity : ComponentActivity() {
                             onSaveSeriesSkipIntro = { sec -> repo.setSeriesSkipIntro(playing.first.title, sec) },
                             onSaveSeriesSkipOutro = { secFromEnd -> repo.setSeriesSkipOutro(playing.first.title, secFromEnd) },
                             onSaveProgress = { ep, pos, dur ->
+                                tvNavState.selectedEpisode = ep
                                 repo.saveWatchProgress(playing.first, ep, pos, dur)
                             },
                             onLoadCrossSiteLines = crossLoader,

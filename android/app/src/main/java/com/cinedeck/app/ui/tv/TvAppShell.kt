@@ -868,9 +868,14 @@ fun TvAppShell(
             }
         }
 
-        // 片库顶部快捷换源弹窗
+        // 片库顶部快捷换源弹窗（打开默认聚焦第一个片源站）
         if (showQuickSitePicker) {
             androidx.compose.ui.window.Dialog(onDismissRequest = { showQuickSitePicker = false }) {
+                val firstSiteFocus = remember { FocusRequester() }
+                LaunchedEffect(Unit) {
+                    delay(60)
+                    runCatching { firstSiteFocus.requestFocus() }
+                }
                 Column(
                     modifier = Modifier
                         .width(560.dp)
@@ -902,14 +907,15 @@ fun TvAppShell(
                         columns = GridCells.Fixed(3),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(4.dp),
+                        contentPadding = PaddingValues(6.dp),
                         modifier = Modifier.weight(1f, fill = false)
                     ) {
-                        items(configuredSites) { site ->
+                        itemsIndexed(configuredSites) { sIdx, site ->
                             val selected = site.key == activeSiteKey
                             Row(
                                 modifier = Modifier
                                     .height(38.dp)
+                                    .then(if (sIdx == 0) Modifier.focusRequester(firstSiteFocus) else Modifier)
                                     .tvFocusClickable(shape = RoundedCornerShape(6.dp), focusScale = 1.04f) {
                                         showQuickSitePicker = false
                                         activeSiteKey = site.key
@@ -2505,9 +2511,29 @@ private fun TvDetailContent(
     val backBtnFocus = remember { FocusRequester() }
     val playBtnFocus = remember { FocusRequester() }
     val favBtnFocus = remember { FocusRequester() }
+    var wasPlayerOpen by remember(movie.id) { mutableStateOf(false) }
     LaunchedEffect(movie.id) {
         delay(80)
         runCatching { playBtnFocus.requestFocus() }
+    }
+    // 从全屏播放器按返回退回详情页时，自动滚到刚才播放的那一集并把焦点框精准落在该集上
+    LaunchedEffect(isPlayerOpen) {
+        if (isPlayerOpen) {
+            wasPlayerOpen = true
+        } else if (wasPlayerOpen) {
+            wasPlayerOpen = false
+            val targetIdx = displayedEpisodes.indexOfFirst { it.index == selectedEp }
+            if (targetIdx >= 0) {
+                pendingFocusEpGridIdx = targetIdx
+                epGridState.scrollToItem((targetIdx - 5).coerceAtLeast(0))
+                delay(80)
+                runCatching { targetEpFocus.requestFocus() }
+                delay(120)
+                if (pendingFocusEpGridIdx == targetIdx) {
+                    pendingFocusEpGridIdx = -1
+                }
+            }
+        }
     }
 
     // 详情页智能逐层返回：焦点在选集矩阵里时按返回 -> 一键弹回当前分组页签（如 1-50 / 101-150），短剧回主播放按钮；再按返回退出详情

@@ -1,4 +1,4 @@
-# 自动发现的近半年活跃 GitHub 片源订阅（更新于 2026-12-13 08:48 UTC）
+# 自动发现的近半年活跃 GitHub 片源订阅（更新于 2026-12-14 09:03 UTC）
 https://raw.githubusercontent.com/1599304510-jpg/tvbox-config/main/tvbox.json
 https://raw.githubusercontent.com/520pt/qist-lunatv-config/main/LunaTV-config-all.json
 https://raw.githubusercontent.com/520pt/qist-lunatv-config/main/LunaTV-config.json
@@ -19,8 +19,6 @@ https://raw.githubusercontent.com/heardic/MoonTV-config/main/config.json
 https://raw.githubusercontent.com/heardic/MoonTV-config/main/jingjian.json
 https://raw.githubusercontent.com/kingiu/LunaTV-config/main/LunaTV-config.json
 https://raw.githubusercontent.com/kingiu/LunaTV-config/main/jingjian.json
-https://raw.githubusercontent.com/liufengtao393/LunaTV-config/main/LunaTV-config.json
-https://raw.githubusercontent.com/liufengtao393/LunaTV-config/main/jingjian.json
 https://raw.githubusercontent.com/lixu33011/LunaTV-config/main/LunaTV-config.json
 https://raw.githubusercontent.com/lixu33011/LunaTV-config/main/jingjian.json
 https://raw.githubusercontent.com/mrlym/libretv-to-tvbox/main/tvbox-desktop.json

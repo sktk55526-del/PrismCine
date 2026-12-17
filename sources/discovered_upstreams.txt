@@ -1,8 +1,5 @@
-# 自动发现的近半年活跃 GitHub 片源订阅（更新于 2026-12-16 09:16 UTC）
+# 自动发现的近半年活跃 GitHub 片源订阅（更新于 2026-12-17 01:30 UTC）
 https://raw.githubusercontent.com/1599304510-jpg/tvbox-config/main/tvbox.json
-https://raw.githubusercontent.com/520pt/qist-lunatv-config/main/LunaTV-config-all.json
-https://raw.githubusercontent.com/520pt/qist-lunatv-config/main/LunaTV-config.json
-https://raw.githubusercontent.com/520pt/qist-lunatv-config/main/tvbox-jsm.json
 https://raw.githubusercontent.com/AndreFamiglietti/LunaTV-config/main/LunaTV-config.json
 https://raw.githubusercontent.com/AndreFamiglietti/LunaTV-config/main/jingjian.json
 https://raw.githubusercontent.com/TreasureBoy99/LunaTV-config/main/LunaTV-config.json
@@ -30,7 +27,10 @@ https://raw.githubusercontent.com/smallmain/moontv-aggr-config/main/full.json
 https://raw.githubusercontent.com/tel9980/LunaTV-config/main/LunaTV-config.json
 https://raw.githubusercontent.com/tel9980/LunaTV-config/main/jingjian.json
 https://raw.githubusercontent.com/tel9980/LunaTV-config/main/sources-pool.json
+https://raw.githubusercontent.com/wangguo0/tvbox-sub/main/merged.json
 https://raw.githubusercontent.com/xandy0209/tv-config/main/LunaTV-config.json
 https://raw.githubusercontent.com/xandy0209/tv-config/main/jingjian.json
 https://raw.githubusercontent.com/ysl970/LunaTV-config/main/LunaTV-config.json
 https://raw.githubusercontent.com/ysl970/LunaTV-config/main/jingjian.json
+https://raw.githubusercontent.com/zhw350442248/tvbox-source/main/tvbox-config-full.json
+https://raw.githubusercontent.com/zhw350442248/tvbox-source/main/tvbox-config.json

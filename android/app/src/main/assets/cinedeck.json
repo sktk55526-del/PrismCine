@@ -3,6 +3,15 @@
   "wallpaper": "",
   "sites": [
     {
+      "key": "cdn_dzzyapi_com_provide_vod",
+      "name": "大众资源采集接口",
+      "type": 1,
+      "api": "https://cdn.dzzyapi.com/api.php/provide/vod",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
       "key": "tyyszyapi_com",
       "name": "天涯影视",
       "type": 1,
@@ -16,6 +25,15 @@
       "name": "天涯",
       "type": 1,
       "api": "http://tyyszy.com/api.php/provide/vod",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
+      "key": "live023",
+      "name": "天涯资源1·com",
+      "type": 1,
+      "api": "https://tyyszy1.com/api.php/provide/vod",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
@@ -39,19 +57,37 @@
       "filterable": 1
     },
     {
-      "key": "live023",
-      "name": "天涯资源1·com",
+      "key": "live024",
+      "name": "天涯资源5·com",
       "type": 1,
-      "api": "https://tyyszy1.com/api.php/provide/vod",
+      "api": "https://tyyszy5.com/api.php/provide/vod",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
     },
     {
-      "key": "live024",
-      "name": "天涯资源5·com",
+      "key": "yonghu_ffzyapi8_com",
+      "name": "无广1线 (非凡)",
       "type": 1,
-      "api": "https://tyyszy5.com/api.php/provide/vod",
+      "api": "https://yonghu.ffzyapi8.com/api.php/provide/vod/from/ffm3u8/at/json",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
+      "key": "api.ukuapi88.com",
+      "name": "U酷影视",
+      "type": 1,
+      "api": "https://api.ukuapi88.com/api.php/provide/vod",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
+      "key": "ffzy5_tv",
+      "name": "非凡资源站",
+      "type": 1,
+      "api": "https://ffzy5.tv/api.php/provide/vod",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
@@ -66,19 +102,19 @@
       "filterable": 1
     },
     {
-      "key": "live006",
-      "name": "360资源3",
+      "key": "live041",
+      "name": "7-非凡",
       "type": 1,
-      "api": "https://caiji.360zy.com/api.php/provide/vod",
+      "api": "https://ffzy4.tv/api.php/provide/vod",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
     },
     {
-      "key": "live025",
-      "name": "量子 | 采集",
+      "key": "360zy.com",
+      "name": "360 资源",
       "type": 1,
-      "api": "https://lzzyapi.com/api.php/provide/vod",
+      "api": "https://360zyzz.com/api.php/provide/vod",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
@@ -88,15 +124,6 @@
       "name": "6-非凡",
       "type": 1,
       "api": "http://ffzy3.tv/api.php/provide/vod/",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1
-    },
-    {
-      "key": "yonghu_ffzyapi8_com",
-      "name": "无广1线 (非凡)",
-      "type": 1,
-      "api": "https://yonghu.ffzyapi8.com/api.php/provide/vod/from/ffm3u8/at/json",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
@@ -129,100 +156,10 @@
       "filterable": 1
     },
     {
-      "key": "360zy.com",
-      "name": "360 资源",
+      "key": "live006",
+      "name": "360资源3",
       "type": 1,
-      "api": "https://360zyzz.com/api.php/provide/vod",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1
-    },
-    {
-      "key": "live047",
-      "name": "站点",
-      "type": 1,
-      "api": "https://ffzy1.tv/api.php/provide/vod",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1
-    },
-    {
-      "key": "live026",
-      "name": "12-量子",
-      "type": 1,
-      "api": "https://www.lzzy.tv/api.php/provide/vod",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1
-    },
-    {
-      "key": "api.ukuapi88.com",
-      "name": "U酷影视",
-      "type": 1,
-      "api": "https://api.ukuapi88.com/api.php/provide/vod",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1
-    },
-    {
-      "key": "live041",
-      "name": "7-非凡",
-      "type": 1,
-      "api": "https://ffzy4.tv/api.php/provide/vod",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1
-    },
-    {
-      "key": "live027",
-      "name": "14-量子",
-      "type": 1,
-      "api": "https://lzizy4.com/api.php/provide/vod",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1
-    },
-    {
-      "key": "cdn_dzzyapi_com_provide_vod",
-      "name": "大众资源采集接口",
-      "type": 1,
-      "api": "https://cdn.dzzyapi.com/api.php/provide/vod",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1
-    },
-    {
-      "key": "live074",
-      "name": "16-量子",
-      "type": 1,
-      "api": "https://lzizy2.com/api.php/provide/vod",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1
-    },
-    {
-      "key": "src10",
-      "name": "量子资源",
-      "type": 1,
-      "api": "https://lzizy1.com/api.php/provide/vod",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1
-    },
-    {
-      "key": "live028",
-      "name": "20-量子",
-      "type": 1,
-      "api": "https://lzizy3.com/api.php/provide/vod",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1
-    },
-    {
-      "key": "live024",
-      "name": "量子二号",
-      "type": 1,
-      "api": "https://lzizy8.com/api.php/provide/vod",
+      "api": "https://caiji.360zy.com/api.php/provide/vod",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
@@ -237,28 +174,28 @@
       "filterable": 1
     },
     {
-      "key": "360zy_tv",
-      "name": "360ZY资源",
+      "key": "live051",
+      "name": "360资源8·com",
       "type": 1,
-      "api": "https://360zy.tv/api.php/provide/vod",
+      "api": "https://360zy8.com/api.php/provide/vod",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
     },
     {
-      "key": "live049",
-      "name": "9-非凡",
+      "key": "live053",
+      "name": "360一伊影视",
       "type": 1,
-      "api": "https://www.ffzy.tv/api.php/provide/vod",
+      "api": "https://360zy5.com/api.php/provide/vod",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
     },
     {
-      "key": "360",
-      "name": "360秒播采集",
+      "key": "live050",
+      "name": "360资源2",
       "type": 1,
-      "api": "https://360zy.com/api.php/provide/vod?",
+      "api": "https://360zy2.com/api.php/provide/vod",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
@@ -282,19 +219,10 @@
       "filterable": 1
     },
     {
-      "key": "live059",
-      "name": "360资源3·com",
+      "key": "live055",
+      "name": "360资源9·com",
       "type": 1,
-      "api": "https://360zy3.com/api.php/provide/vod",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1
-    },
-    {
-      "key": "live053",
-      "name": "360一伊影视",
-      "type": 1,
-      "api": "https://360zy5.com/api.php/provide/vod",
+      "api": "https://360zy9.com/api.php/provide/vod",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
@@ -309,28 +237,19 @@
       "filterable": 1
     },
     {
-      "key": "live077",
-      "name": "厂长采集",
+      "key": "360",
+      "name": "360秒播采集",
       "type": 1,
-      "api": "https://api.changzhang.tv/api.php/provide/vod",
+      "api": "https://360zy.com/api.php/provide/vod?",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
     },
     {
-      "key": "live055",
-      "name": "360资源9·com",
+      "key": "live059",
+      "name": "360资源3·com",
       "type": 1,
-      "api": "https://360zy9.com/api.php/provide/vod",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1
-    },
-    {
-      "key": "live051",
-      "name": "360资源8·com",
-      "type": 1,
-      "api": "https://360zy8.com/api.php/provide/vod",
+      "api": "https://360zy3.com/api.php/provide/vod",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
@@ -340,6 +259,33 @@
       "name": "360资源4·com",
       "type": 1,
       "api": "https://360zy4.com/api.php/provide/vod",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
+      "key": "360zy_tv",
+      "name": "360ZY资源",
+      "type": 1,
+      "api": "https://360zy.tv/api.php/provide/vod",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
+      "key": "live077",
+      "name": "厂长采集",
+      "type": 1,
+      "api": "https://api.changzhang.tv/api.php/provide/vod",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
+      "key": "live024",
+      "name": "量子二号",
+      "type": 1,
+      "api": "https://lzizy8.com/api.php/provide/vod",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
@@ -363,37 +309,73 @@
       "filterable": 1
     },
     {
-      "key": "live050",
-      "name": "360资源2",
+      "key": "live027",
+      "name": "14-量子",
       "type": 1,
-      "api": "https://360zy2.com/api.php/provide/vod",
+      "api": "https://lzizy4.com/api.php/provide/vod",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
     },
     {
-      "key": "site_126",
-      "name": "非凡",
+      "key": "live028",
+      "name": "20-量子",
       "type": 1,
-      "api": "http://ffzy.tv/api.php/provide/vod",
+      "api": "https://lzizy3.com/api.php/provide/vod",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
     },
     {
-      "key": "cj_lziapi_com",
-      "name": "LZIAPI资源",
-      "type": 1,
-      "api": "https://cj.lziapi.com/api.php/provide/vod",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1
-    },
-    {
-      "key": "cj.lzcaiji.com",
+      "key": "src10",
       "name": "量子资源",
       "type": 1,
-      "api": "https://cj.lzcaiji.com/api.php/provide/vod",
+      "api": "https://lzizy1.com/api.php/provide/vod",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
+      "key": "live025",
+      "name": "量子 | 采集",
+      "type": 1,
+      "api": "https://lzzyapi.com/api.php/provide/vod",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
+      "key": "live026",
+      "name": "12-量子",
+      "type": 1,
+      "api": "https://www.lzzy.tv/api.php/provide/vod",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
+      "key": "live074",
+      "name": "16-量子",
+      "type": 1,
+      "api": "https://lzizy2.com/api.php/provide/vod",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
+      "key": "live050",
+      "name": "iBox·如意资源",
+      "type": 1,
+      "api": "https://cj.rytvapi.com/api.php/provide/vod/from/rym3u8",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
+      "key": "live104",
+      "name": "稀饭影视XIFANYS·转码",
+      "type": 1,
+      "api": "https://xifanys.com/api.php/provide/vod",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
@@ -417,37 +399,28 @@
       "filterable": 1
     },
     {
-      "key": "ffzy5_tv",
-      "name": "非凡资源站",
+      "key": "live054",
+      "name": "西瓜资源",
       "type": 1,
-      "api": "https://ffzy5.tv/api.php/provide/vod",
+      "api": "https://xiguazy.tv/api.php/provide/vod",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
     },
     {
-      "key": "live104",
-      "name": "稀饭影视XIFANYS·转码",
+      "key": "cj.lzcaiji.com",
+      "name": "量子资源",
       "type": 1,
-      "api": "https://xifanys.com/api.php/provide/vod",
+      "api": "https://cj.lzcaiji.com/api.php/provide/vod",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
     },
     {
-      "key": "live050",
-      "name": "iBox·如意资源",
+      "key": "cj_lziapi_com",
+      "name": "LZIAPI资源",
       "type": 1,
-      "api": "https://cj.rytvapi.com/api.php/provide/vod/from/rym3u8",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1
-    },
-    {
-      "key": "live052",
-      "name": "巨量资源",
-      "type": 1,
-      "api": "https://caiji.jjzyapi.com/api.php/provide/vod",
+      "api": "https://cj.lziapi.com/api.php/provide/vod",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
@@ -462,19 +435,19 @@
       "filterable": 1
     },
     {
-      "key": "live041",
-      "name": "天堂弹幕",
+      "key": "live052",
+      "name": "木吉资源",
       "type": 1,
-      "api": "https://dyttzy5.tv/api.php/provide/vod",
+      "api": "https://mujiziyuan00.com/api.php/provide/vod",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
     },
     {
-      "key": "live054",
-      "name": "西瓜资源",
+      "key": "live052",
+      "name": "巨量资源",
       "type": 1,
-      "api": "https://xiguazy.tv/api.php/provide/vod",
+      "api": "https://caiji.jjzyapi.com/api.php/provide/vod",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
@@ -489,19 +462,19 @@
       "filterable": 1
     },
     {
-      "key": "live052",
-      "name": "木吉资源",
+      "key": "muji",
+      "name": "母鸡资源",
       "type": 1,
-      "api": "https://mujiziyuan00.com/api.php/provide/vod",
+      "api": "https://mujiziyuan07.com/api.php/provide/vod",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
     },
     {
-      "key": "muji",
-      "name": "母鸡资源",
+      "key": "live041",
+      "name": "天堂弹幕",
       "type": 1,
-      "api": "https://mujiziyuan07.com/api.php/provide/vod",
+      "api": "https://dyttzy5.tv/api.php/provide/vod",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1

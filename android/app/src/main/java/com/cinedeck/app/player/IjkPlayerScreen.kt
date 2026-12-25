@@ -182,8 +182,33 @@ fun IjkPlayerScreen(
         ?: currentLine?.episodes?.getOrNull((currentEpIdx - 1).coerceAtLeast(0))
         ?: currentLine?.episodes?.firstOrNull()
     val rawStreamUrl = currentEpisode?.streamUrl?.trim().orEmpty()
-    val parsedStreamParts = remember(rawStreamUrl) {
-        val parts = rawStreamUrl.split("|")
+    var resolvedRawUrl by remember(rawStreamUrl) {
+        mutableStateOf(if (WebStreamSniffer.isSniffUrl(rawStreamUrl)) "" else rawStreamUrl)
+    }
+    var isSniffing by remember(rawStreamUrl) {
+        mutableStateOf(WebStreamSniffer.isSniffUrl(rawStreamUrl))
+    }
+    LaunchedEffect(rawStreamUrl) {
+        if (WebStreamSniffer.isSniffUrl(rawStreamUrl)) {
+            isSniffing = true
+            isBuffering = true
+            toastMessage = "正在后台嗅探高清流…"
+            val sniffed = WebStreamSniffer.sniff(context, rawStreamUrl)
+            isSniffing = false
+            if (!sniffed.isNullOrBlank()) {
+                resolvedRawUrl = sniffed
+            } else {
+                resolvedRawUrl = ""
+                isBuffering = false
+                toastMessage = "高清流嗅探超时，请切换线路重试"
+            }
+        } else {
+            isSniffing = false
+            resolvedRawUrl = rawStreamUrl
+        }
+    }
+    val parsedStreamParts = remember(resolvedRawUrl) {
+        val parts = resolvedRawUrl.split("|")
         val cleanUrl = parts.firstOrNull()?.trim().orEmpty()
         val hdrs = mutableMapOf<String, String>()
         parts.drop(1).forEach { seg ->
@@ -318,7 +343,11 @@ fun IjkPlayerScreen(
         return false
     }
 
-    LaunchedEffect(streamUrl, surfaceHolderRef.value) {
+    LaunchedEffect(streamUrl, surfaceHolderRef.value, isSniffing) {
+        if (isSniffing) {
+            isBuffering = true
+            return@LaunchedEffect
+        }
         if (streamUrl.isBlank()) {
             releasePlayer()
             isBuffering = false
@@ -468,7 +497,11 @@ fun IjkPlayerScreen(
                         val nextEp = if (curPos >= 0) epList.getOrNull(curPos + 1) else null
                         if (nextEp != null && nextEp.streamUrl.isNotBlank()) {
                             prefetchedNextForEp = true
-                            LocalAdFilterProxy.prefetchNextEpisode(nextEp.streamUrl)
+                            if (WebStreamSniffer.isSniffUrl(nextEp.streamUrl)) {
+                                WebStreamSniffer.prefetch(context, nextEp.streamUrl)
+                            } else {
+                                LocalAdFilterProxy.prefetchNextEpisode(nextEp.streamUrl)
+                            }
                             toastMessage = "已预加载下一集「${nextEp.title}」"
                         }
                     }

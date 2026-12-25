@@ -12,6 +12,7 @@ PrismCine 片源画质体检 + 马甲去重 + 综合排序脚本
 import argparse
 import concurrent.futures
 import json
+import os
 import re
 import shutil
 import ssl
@@ -37,6 +38,16 @@ ASSETS_JSON = ROOT / "android" / "app" / "src" / "main" / "assets" / "cinedeck.j
 SSL_CTX = ssl.create_default_context()
 SSL_CTX.check_hostname = False
 SSL_CTX.verify_mode = ssl.CERT_NONE
+
+NO_PROXY_OPENER = urllib.request.build_opener(
+    urllib.request.ProxyHandler({}),
+    urllib.request.HTTPSHandler(context=SSL_CTX),
+)
+DEF_OPENER = urllib.request.build_opener(
+    urllib.request.HTTPSHandler(context=SSL_CTX),
+)
+HAS_PROXY_ENV = any("proxy" in k.lower() and v for k, v in os.environ.items())
+NO_PROXY_ENV = {k: v for k, v in os.environ.items() if "proxy" not in k.lower()}
 
 UA = "CineDeck/0.1 (Android; Rust)"
 BROWSER_UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36"
@@ -121,14 +132,22 @@ def http_get_bytes(url: str, timeout: int = 7, max_bytes: int = 800_000, headers
     hdrs = {"User-Agent": UA, "Accept": "*/*"}
     if headers:
         hdrs.update(headers)
-    req = urllib.request.Request(url, headers=hdrs)
-    t0 = time.time()
-    with urllib.request.urlopen(req, timeout=timeout, context=SSL_CTX) as resp:
-        if resp.status not in (200, 206):
-            raise RuntimeError(f"HTTP {resp.status}")
-        data = resp.read(max_bytes)
-        elapsed = max(time.time() - t0, 0.001)
-        return data, elapsed
+    safe_url = urllib.parse.quote(url, safe=":/?&=%#-_.+@~")
+    openers = (NO_PROXY_OPENER, DEF_OPENER) if HAS_PROXY_ENV else (DEF_OPENER,)
+    last_err: Exception | None = None
+    for opener in openers:
+        try:
+            req = urllib.request.Request(safe_url, headers=hdrs)
+            t0 = time.time()
+            with opener.open(req, timeout=timeout) as resp:
+                if resp.status not in (200, 206):
+                    raise RuntimeError(f"HTTP {resp.status}")
+                data = resp.read(max_bytes)
+                elapsed = max(time.time() - t0, 0.001)
+                return data, elapsed
+        except Exception as e:
+            last_err = e
+    raise last_err or RuntimeError("HTTP request failed")
 
 
 def root_domain(url: str) -> str:
@@ -241,6 +260,7 @@ def ffprobe_url(url: str, referer: str = "") -> tuple[int, int, str, int]:
     """兜底：当切片被 AES-128 加密、MP4 moov 在尾部或 CDN 校验 Referer 时，让 ffprobe 直接探流。"""
     if not FFPROBE_BIN:
         return (0, 0, "", 0)
+    safe_url = urllib.parse.quote(url, safe=":/?&=%#-_.+@~")
     cmd = [
         FFPROBE_BIN,
         "-v", "error",
@@ -253,24 +273,28 @@ def ffprobe_url(url: str, referer: str = "") -> tuple[int, int, str, int]:
         "-select_streams", "v:0",
         "-show_entries", "stream=width,height,codec_name,bit_rate",
         "-of", "json",
-        url,
+        safe_url,
     ])
-    try:
-        proc = subprocess.run(cmd, capture_output=True, timeout=8)
-        if proc.returncode != 0 or not proc.stdout:
-            return (0, 0, "", 0)
-        info = json.loads(proc.stdout.decode("utf-8", errors="ignore"))
-        streams = info.get("streams") or []
-        if not streams:
-            return (0, 0, "", 0)
-        st = streams[0]
-        w = int(st.get("width") or 0)
-        h = int(st.get("height") or 0)
-        codec = str(st.get("codec_name") or "").lower()
-        br = int(int(st.get("bit_rate") or 0) // 1000)
-        return (w, h, codec, br)
-    except Exception:
-        return (0, 0, "", 0)
+    envs = (NO_PROXY_ENV, os.environ) if HAS_PROXY_ENV else (os.environ,)
+    for env in envs:
+        try:
+            proc = subprocess.run(cmd, capture_output=True, timeout=10, env=env)
+            if proc.returncode != 0 or not proc.stdout:
+                continue
+            info = json.loads(proc.stdout.decode("utf-8", errors="ignore"))
+            streams = info.get("streams") or []
+            if not streams:
+                continue
+            st = streams[0]
+            w = int(st.get("width") or 0)
+            h = int(st.get("height") or 0)
+            codec = str(st.get("codec_name") or "").lower()
+            br = int(int(st.get("bit_rate") or 0) // 1000)
+            if h > 0:
+                return (w, h, codec, br)
+        except Exception:
+            continue
+    return (0, 0, "", 0)
 
 
 def probe_single_stream(url: str, referer: str = "") -> StreamQuality:
@@ -426,11 +450,11 @@ def probe_api_site(site: dict, probe_quality: bool = True) -> ProbeResult:
         mainstream_cnt = sum(1 for c in cls_names if MAINSTREAM_CAT_RE.search(c))
         if SPAM_RE.search(api):
             return res
-        # 严格拦截纯成人/擦边站；若站点拥有 >= 8 个主流影视分类且不良旧分类 <= 3 个（占比 < 12%），
+        # 严格拦截纯成人/擦边站；若站点拥有 >= 8 个主流影视分类且不良旧分类占比 < 16%（<= 8 个），
         # 客户端 rust-core 运行期已自动隐藏这些旧分类，允许其作为主流高清影视源进入画质体检
         if mainstream_cnt < 2:
             return res
-        if bad_cls_cnt >= 4 or (bad_cls_cnt >= 2 and (mainstream_cnt < 8 or bad_cls_cnt / max(len(cls_names), 1) >= 0.12)):
+        if bad_cls_cnt >= 9 or (bad_cls_cnt >= 2 and (mainstream_cnt < 8 or bad_cls_cnt / max(len(cls_names), 1) >= 0.16)):
             return res
     except Exception:
         return res

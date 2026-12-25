@@ -5,6 +5,59 @@ use std::time::Duration;
 
 static SHARED_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
+/// Runtime family-safety filter ("客厅儿童锁") for category names.
+/// Hides legacy adult/borderline sub-categories (e.g. "伦理片", "里番", "擦边短剧")
+/// on otherwise mainstream movie/drama/anime sites.
+pub fn is_blocked_category(name: &str) -> bool {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    const CN_BLOCKED: &[&str] = &[
+        "伦理", "福利", "里番", "擦边", "成人", "18禁", "情色", "色情",
+        "三级", "写真", "无码", "有码", "探花", "人妻", "熟女", "巨乳",
+        "爆乳", "乱伦", "淫妻", "绿帽", "嫖娼", "偷拍", "麻豆", "糖心",
+        "杏吧", "草榴", "国产传媒", "美女热舞", "小姐姐", "诱惑", "两性",
+        "女优", "番号", "中文字幕", "色诱", "情欲", "私拍",
+    ];
+    if CN_BLOCKED.iter().any(|kw| trimmed.contains(kw)) {
+        return true;
+    }
+    const ASCII_BLOCKED: &[&str] = &[
+        "porn", "hentai", "nsfw", "18+", "adult", "jav", "fc2-ppv", "xxx",
+        "av解说", "日本av", "国产av", "韩国av", "欧美av",
+    ];
+    if ASCII_BLOCKED.iter().any(|kw| lower.contains(kw)) {
+        return true;
+    }
+    lower == "av" || lower == "r18" || lower == "18x"
+}
+
+/// Runtime family-safety filter for movie titles and category labels.
+/// Carefully avoids blocking legitimate mainstream titles (e.g. "Avatar").
+pub fn is_blocked_movie(title: &str, category: &str) -> bool {
+    if is_blocked_category(category) {
+        return true;
+    }
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    const TITLE_BLOCKED: &[&str] = &[
+        "伦理片", "三级片", "无码", "有码", "里番", "探花", "嫖娼",
+        "麻豆传媒", "糖心vlog", "国产传媒", "杏吧", "草榴", "偷拍",
+        "乱伦", "淫妻", "绿帽", "巨乳", "爆乳", "女优", "擦边",
+        "福利姬", "成人视频", "18禁",
+    ];
+    if TITLE_BLOCKED.iter().any(|kw| trimmed.contains(kw)) {
+        return true;
+    }
+    const TITLE_ASCII_BLOCKED: &[&str] = &["porn", "hentai", "nsfw", "fc2-ppv", "jav"];
+    TITLE_ASCII_BLOCKED.iter().any(|kw| lower.contains(kw))
+}
+
 #[derive(Debug, Deserialize)]
 struct MacCmsResponse {
     #[serde(default)]
@@ -184,36 +237,41 @@ fn build_client() -> Result<&'static reqwest::Client, CoreError> {
 }
 
 pub async fn fetch_categories(site: &SourceSite) -> Result<Vec<CategoryItem>, CoreError> {
-    if crate::web_crawler::is_web_rule(&site.api_url) {
-        return crate::web_crawler::fetch_categories(site).await;
-    }
-    let client = build_client()?;
-    let base = clean_api_base(&site.api_url);
-    let sep = if base.contains('?') { '&' } else { '?' };
-    let url = format!("{}{}ac=list", base, sep);
+    let raw_cats = if crate::web_crawler::is_web_rule(&site.api_url) {
+        crate::web_crawler::fetch_categories(site).await?
+    } else {
+        let client = build_client()?;
+        let base = clean_api_base(&site.api_url);
+        let sep = if base.contains('?') { '&' } else { '?' };
+        let url = format!("{}{}ac=list", base, sep);
 
-    let resp = client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|e| CoreError::Network { msg: e.to_string() })?;
-    let data: MacCmsResponse = resp
-        .json()
-        .await
-        .map_err(|e| CoreError::Parse { msg: e.to_string() })?;
+        let resp = client
+            .get(&url)
+            .send()
+            .await
+            .map_err(|e| CoreError::Network { msg: e.to_string() })?;
+        let data: MacCmsResponse = resp
+            .json()
+            .await
+            .map_err(|e| CoreError::Parse { msg: e.to_string() })?;
 
-    Ok(data
-        .classes
+        data.classes
+            .into_iter()
+            .filter_map(|c| {
+                let id = value_to_id(&c.type_id);
+                let name = c.type_name.trim().to_string();
+                if id.is_empty() || name.is_empty() {
+                    None
+                } else {
+                    Some(CategoryItem { id, name })
+                }
+            })
+            .collect()
+    };
+
+    Ok(raw_cats
         .into_iter()
-        .filter_map(|c| {
-            let id = value_to_id(&c.type_id);
-            let name = c.type_name.trim().to_string();
-            if id.is_empty() || name.is_empty() {
-                None
-            } else {
-                Some(CategoryItem { id, name })
-            }
-        })
+        .filter(|c| !is_blocked_category(&c.name))
         .collect())
 }
 
@@ -222,97 +280,107 @@ pub async fn fetch_latest(
     category_id: Option<&str>,
     page: u32,
 ) -> Result<Vec<MovieSummary>, CoreError> {
-    if crate::web_crawler::is_web_rule(&site.api_url) {
-        return crate::web_crawler::fetch_latest(site, category_id, page).await;
-    }
-    let client = build_client()?;
-    let base = clean_api_base(&site.api_url);
-    let sep = if base.contains('?') { '&' } else { '?' };
-    let mut url = format!("{}{}ac=videolist&pg={}", base, sep, page.max(1));
-    if let Some(tid) = category_id.filter(|s| !s.trim().is_empty()) {
-        url.push_str(&format!("&t={}", tid.trim()));
-    }
+    let raw_items = if crate::web_crawler::is_web_rule(&site.api_url) {
+        crate::web_crawler::fetch_latest(site, category_id, page).await?
+    } else {
+        let client = build_client()?;
+        let base = clean_api_base(&site.api_url);
+        let sep = if base.contains('?') { '&' } else { '?' };
+        let mut url = format!("{}{}ac=videolist&pg={}", base, sep, page.max(1));
+        if let Some(tid) = category_id.filter(|s| !s.trim().is_empty()) {
+            url.push_str(&format!("&t={}", tid.trim()));
+        }
 
-    let resp = client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|e| CoreError::Network { msg: e.to_string() })?;
-    let data: MacCmsResponse = resp
-        .json()
-        .await
-        .map_err(|e| CoreError::Parse { msg: e.to_string() })?;
+        let resp = client
+            .get(&url)
+            .send()
+            .await
+            .map_err(|e| CoreError::Network { msg: e.to_string() })?;
+        let data: MacCmsResponse = resp
+            .json()
+            .await
+            .map_err(|e| CoreError::Parse { msg: e.to_string() })?;
 
-    Ok(data
-        .list
+        data.list
+            .into_iter()
+            .map(|item| {
+                let lines = parse_play_lines(&item.vod_play_from, &item.vod_play_url);
+                MovieSummary {
+                    id: value_to_id(&item.vod_id),
+                    site_key: site.key.clone(),
+                    site_name: site.name.clone(),
+                    title: item.vod_name,
+                    poster_url: item.vod_pic,
+                    year: item.vod_year,
+                    category: item.type_name,
+                    quality: if item.vod_remarks.is_empty() {
+                        "HD".to_string()
+                    } else {
+                        item.vod_remarks.clone()
+                    },
+                    remarks: item.vod_remarks,
+                    description: strip_html_tags(&item.vod_content),
+                    lines,
+                    latency_ms: site.latency_ms,
+                }
+            })
+            .collect()
+    };
+
+    Ok(raw_items
         .into_iter()
-        .map(|item| {
-            let lines = parse_play_lines(&item.vod_play_from, &item.vod_play_url);
-            MovieSummary {
-                id: value_to_id(&item.vod_id),
-                site_key: site.key.clone(),
-                site_name: site.name.clone(),
-                title: item.vod_name,
-                poster_url: item.vod_pic,
-                year: item.vod_year,
-                category: item.type_name,
-                quality: if item.vod_remarks.is_empty() {
-                    "HD".to_string()
-                } else {
-                    item.vod_remarks.clone()
-                },
-                remarks: item.vod_remarks,
-                description: strip_html_tags(&item.vod_content),
-                lines,
-                latency_ms: site.latency_ms,
-            }
-        })
+        .filter(|m| !is_blocked_movie(&m.title, &m.category))
         .collect())
 }
 
 pub async fn search_site(site: &SourceSite, keyword: &str) -> Result<Vec<MovieSummary>, CoreError> {
-    if crate::web_crawler::is_web_rule(&site.api_url) {
-        return crate::web_crawler::search_site(site, keyword).await;
-    }
-    let client = build_client()?;
-    let base = clean_api_base(&site.api_url);
-    let sep = if base.contains('?') { '&' } else { '?' };
-    let url = format!("{}{}ac=videolist&wd={}", base, sep, keyword);
+    let raw_items = if crate::web_crawler::is_web_rule(&site.api_url) {
+        crate::web_crawler::search_site(site, keyword).await?
+    } else {
+        let client = build_client()?;
+        let base = clean_api_base(&site.api_url);
+        let sep = if base.contains('?') { '&' } else { '?' };
+        let url = format!("{}{}ac=videolist&wd={}", base, sep, keyword);
 
-    let resp = client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|e| CoreError::Network { msg: e.to_string() })?;
-    let data: MacCmsResponse = resp
-        .json()
-        .await
-        .map_err(|e| CoreError::Parse { msg: e.to_string() })?;
+        let resp = client
+            .get(&url)
+            .send()
+            .await
+            .map_err(|e| CoreError::Network { msg: e.to_string() })?;
+        let data: MacCmsResponse = resp
+            .json()
+            .await
+            .map_err(|e| CoreError::Parse { msg: e.to_string() })?;
 
-    Ok(data
-        .list
+        data.list
+            .into_iter()
+            .map(|item| {
+                let lines = parse_play_lines(&item.vod_play_from, &item.vod_play_url);
+                MovieSummary {
+                    id: value_to_id(&item.vod_id),
+                    site_key: site.key.clone(),
+                    site_name: site.name.clone(),
+                    title: item.vod_name,
+                    poster_url: item.vod_pic,
+                    year: item.vod_year,
+                    category: item.type_name,
+                    quality: if item.vod_remarks.is_empty() {
+                        "HD".to_string()
+                    } else {
+                        item.vod_remarks.clone()
+                    },
+                    remarks: item.vod_remarks,
+                    description: strip_html_tags(&item.vod_content),
+                    lines,
+                    latency_ms: site.latency_ms,
+                }
+            })
+            .collect()
+    };
+
+    Ok(raw_items
         .into_iter()
-        .map(|item| {
-            let lines = parse_play_lines(&item.vod_play_from, &item.vod_play_url);
-            MovieSummary {
-                id: value_to_id(&item.vod_id),
-                site_key: site.key.clone(),
-                site_name: site.name.clone(),
-                title: item.vod_name,
-                poster_url: item.vod_pic,
-                year: item.vod_year,
-                category: item.type_name,
-                quality: if item.vod_remarks.is_empty() {
-                    "HD".to_string()
-                } else {
-                    item.vod_remarks.clone()
-                },
-                remarks: item.vod_remarks,
-                description: strip_html_tags(&item.vod_content),
-                lines,
-                latency_ms: site.latency_ms,
-            }
-        })
+        .filter(|m| !is_blocked_movie(&m.title, &m.category))
         .collect())
 }
 

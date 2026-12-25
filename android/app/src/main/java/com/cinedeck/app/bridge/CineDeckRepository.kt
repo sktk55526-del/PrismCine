@@ -228,7 +228,7 @@ class CineDeckRepository(private val appContext: Context) {
         runCatching {
             val bundled = appContext.assets.open("cinedeck.json").bufferedReader().use { it.readText() }
             val bundledHash = bundled.hashCode()
-            val bundledCount = Regex("\"api\"\\s*:\\s*\"http").findAll(bundled).count()
+            val bundledCount = Regex("\"(?:api|base_url)\"\\s*:\\s*\"(?:http|webrule)").findAll(bundled).count()
             val savedHash = prefs.getInt("bundled_sources_hash", 0)
             val currentSites = eng.getConfig().sites
             if (currentSites.isEmpty() || (subscriptionUrl.isBlank() && (bundledHash != savedHash || currentSites.size < bundledCount))) {
@@ -867,8 +867,8 @@ class CineDeckRepository(private val appContext: Context) {
                     if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
                 }
             }.getOrDefault("")
-            if (raw.contains("\"sites\"") && raw.contains("\"api\"")) {
-                val remoteCount = Regex("\"api\"\\s*:\\s*\"(?:http|webrule)").findAll(raw).count()
+            if (raw.contains("\"sites\"") && (raw.contains("\"api\"") || raw.contains("\"rule\""))) {
+                val remoteCount = Regex("\"(?:api|base_url)\"\\s*:\\s*\"(?:http|webrule)").findAll(raw).count()
                 if (remoteCount >= 20) {
                     bestCount = remoteCount
                     bestRaw = raw
@@ -877,7 +877,7 @@ class CineDeckRepository(private val appContext: Context) {
                 }
             }
         }
-        if (bestRaw.isNotEmpty() && bestCount >= 20) {
+        if (bestRaw.isNotEmpty() && bestCount >= 20 && (force || localCount == 0 || bestCount >= localCount)) {
             val count = runCatching {
                 eng.importSubscriptionJson(bestRaw).count { it.healthy }
             }.getOrDefault(0)

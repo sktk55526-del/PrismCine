@@ -8,6 +8,7 @@ use std::time::Duration;
 use tokio::task::JoinSet;
 
 pub const WEBRULE_PREFIX: &str = "webrule://";
+pub const SNIFF_PREFIX: &str = "sniff://";
 
 static WEB_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
@@ -60,6 +61,10 @@ pub struct WebCrawlRule {
     pub episode_link_selector: String,
     #[serde(default)]
     pub play_url_regex: String,
+    /// When true, episode play page URLs are emitted as `sniff://<play_page_url>|Referer=<base>`
+    /// so Android's headless WebView sniffer resolves JS/iframe-encrypted .m3u8/.mp4 streams on demand.
+    #[serde(default)]
+    pub sniff: bool,
 }
 
 fn default_item_selector() -> String {
@@ -458,49 +463,101 @@ pub async fn fetch_detail(site: &SourceSite, movie_url: &str) -> Result<MovieDet
         (title, poster, desc, groups)
     };
 
-    // Resolve first line's episodes concurrently (up to 16 episodes per detail fetch to stay snappy)
     let mut lines = Vec::new();
-    for (line_idx, (line_name, raw_eps)) in raw_groups.into_iter().take(3).enumerate() {
-        let mut set = JoinSet::new();
-        for (ep_i, (ep_title, ep_page_url)) in raw_eps.into_iter().take(if line_idx == 0 { 16 } else { 8 }).enumerate() {
-            let r_clone = rule.clone();
-            set.spawn(async move {
-                // If episode link is already a direct stream URL, no extra fetch needed!
-                if ep_page_url.contains(".m3u8") || ep_page_url.contains(".mp4") {
-                    return Some((ep_i, ep_title, attach_headers_if_needed(ep_page_url, &r_clone)));
-                }
-                let page_html = fetch_html(&r_clone, &ep_page_url).await.ok()?;
-                let stream = extract_stream_url_from_html(&page_html, &r_clone)?;
-                Some((ep_i, ep_title, stream))
-            });
-        }
-        let mut resolved_eps = Vec::new();
-        while let Some(res) = set.join_next().await {
-            if let Ok(Some(item)) = res {
-                resolved_eps.push(item);
+    if rule.sniff {
+        // On-demand WebView/HTTP fast-path sniffing mode: return ALL episodes immediately as
+        // `sniff://<play_page_url>` (up to 6 play lines, up to 500 episodes per line) with zero pre-fetch latency!
+        for (line_name, raw_eps) in raw_groups.into_iter().take(6) {
+            let episodes: Vec<Episode> = raw_eps
+                .into_iter()
+                .take(500)
+                .enumerate()
+                .map(|(i, (ep_title, ep_page_url))| {
+                    let stream_url = if ep_page_url.contains(".m3u8") || ep_page_url.contains(".mp4") {
+                        attach_headers_if_needed(ep_page_url, &rule)
+                    } else {
+                        format!("{}{}", SNIFF_PREFIX, attach_headers_if_needed(ep_page_url, &rule))
+                    };
+                    Episode {
+                        index: (i + 1) as u32,
+                        title: ep_title,
+                        stream_url,
+                    }
+                })
+                .collect();
+            if !episodes.is_empty() {
+                lines.push(PlayLine {
+                    name: line_name,
+                    episodes,
+                    latency_ms: site.latency_ms,
+                    healthy: true,
+                });
             }
         }
-        resolved_eps.sort_by_key(|(idx, _, _)| *idx);
-        let episodes: Vec<Episode> = resolved_eps
-            .into_iter()
-            .enumerate()
-            .map(|(i, (_, ep_title, stream_url))| Episode {
-                index: (i + 1) as u32,
-                title: ep_title,
-                stream_url,
-            })
-            .collect();
-        if !episodes.is_empty() {
-            lines.push(PlayLine {
-                name: line_name,
-                episodes,
-                latency_ms: site.latency_ms,
-                healthy: true,
-            });
+    } else {
+        // Hybrid static + on-demand mode: pre-extract first few episodes for instant play, and emit
+        // `sniff://<ep_page_url>` (resolved via WebStreamSniffer's 150ms HTTP fast-path) for ALL
+        // remaining episodes (up to 500 per line) so long dramas/anime are never truncated!
+        for (line_idx, (line_name, raw_eps)) in raw_groups.into_iter().take(6).enumerate() {
+            let all_eps: Vec<(String, String)> = raw_eps.into_iter().take(500).collect();
+            let prefetch_n = if line_idx == 0 { 6 } else { 2 }.min(all_eps.len());
+            let mut set = JoinSet::new();
+            for (ep_i, (ep_title, ep_page_url)) in all_eps.iter().take(prefetch_n).cloned().enumerate() {
+                let r_clone = rule.clone();
+                set.spawn(async move {
+                    if ep_page_url.contains(".m3u8") || ep_page_url.contains(".mp4") {
+                        return (ep_i, ep_title, attach_headers_if_needed(ep_page_url, &r_clone));
+                    }
+                    if let Ok(page_html) = fetch_html(&r_clone, &ep_page_url).await {
+                        if let Some(stream) = extract_stream_url_from_html(&page_html, &r_clone) {
+                            return (ep_i, ep_title, stream);
+                        }
+                    }
+                    (
+                        ep_i,
+                        ep_title,
+                        format!("{}{}", SNIFF_PREFIX, attach_headers_if_needed(ep_page_url, &r_clone)),
+                    )
+                });
+            }
+            let mut resolved_map = std::collections::HashMap::new();
+            while let Some(res) = set.join_next().await {
+                if let Ok((idx, ep_title, stream_url)) = res {
+                    resolved_map.insert(idx, (ep_title, stream_url));
+                }
+            }
+            let episodes: Vec<Episode> = all_eps
+                .into_iter()
+                .enumerate()
+                .map(|(i, (ep_title, ep_page_url))| {
+                    let (title, stream_url) = resolved_map.remove(&i).unwrap_or_else(|| {
+                        let url = if ep_page_url.contains(".m3u8") || ep_page_url.contains(".mp4") {
+                            attach_headers_if_needed(ep_page_url, &rule)
+                        } else {
+                            format!("{}{}", SNIFF_PREFIX, attach_headers_if_needed(ep_page_url, &rule))
+                        };
+                        (ep_title, url)
+                    });
+                    Episode {
+                        index: (i + 1) as u32,
+                        title,
+                        stream_url,
+                    }
+                })
+                .collect();
+            if !episodes.is_empty() {
+                lines.push(PlayLine {
+                    name: line_name,
+                    episodes,
+                    latency_ms: site.latency_ms,
+                    healthy: true,
+                });
+            }
         }
     }
 
-    // Fallback: if no episode list found, try extracting a direct stream from the detail page itself
+    // Fallback: if no episode list found, try extracting a direct stream from the detail page itself,
+    // or emit `sniff://<detail_url>` for single-movie sniff-mode sites (e.g. bttwoo / wooyun).
     if lines.is_empty() {
         if let Some(stream) = extract_stream_url_from_html(&html, &rule) {
             lines.push(PlayLine {
@@ -509,6 +566,17 @@ pub async fn fetch_detail(site: &SourceSite, movie_url: &str) -> Result<MovieDet
                     index: 1,
                     title: "正片".to_string(),
                     stream_url: stream,
+                }],
+                latency_ms: site.latency_ms,
+                healthy: true,
+            });
+        } else if rule.sniff {
+            lines.push(PlayLine {
+                name: format!("{} · 嗅探", site.name),
+                episodes: vec![Episode {
+                    index: 1,
+                    title: "正片".to_string(),
+                    stream_url: format!("{}{}", SNIFF_PREFIX, attach_headers_if_needed(detail_url.clone(), &rule)),
                 }],
                 latency_ms: site.latency_ms,
                 healthy: true,
@@ -558,6 +626,7 @@ mod tests {
             episode_group_selector: ".module-play-list-content".to_string(),
             episode_link_selector: "a".to_string(),
             play_url_regex: String::new(),
+            sniff: false,
         }
     }
 

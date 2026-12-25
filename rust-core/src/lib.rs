@@ -406,4 +406,23 @@ mod tests {
         assert_eq!(sites[0].key, "ok1");
         assert_eq!(sites[1].key, "ok2");
     }
+
+    #[test]
+    fn runtime_family_safety_filter_blocks_nsfw_and_keeps_mainstream() {
+        assert!(provider::is_blocked_category("伦理片"));
+        assert!(provider::is_blocked_category("里番动漫"));
+        assert!(provider::is_blocked_category("擦边短剧"));
+        assert!(provider::is_blocked_category("福利视频"));
+        assert!(provider::is_blocked_category("AV"));
+        assert!(!provider::is_blocked_category("电影"));
+        assert!(!provider::is_blocked_category("国产剧"));
+        assert!(!provider::is_blocked_category("日本动漫"));
+        assert!(!provider::is_blocked_category("纪录片"));
+
+        assert!(provider::is_blocked_movie("某片", "伦理片"));
+        assert!(provider::is_blocked_movie("某里番第1集", "动漫"));
+        assert!(!provider::is_blocked_movie("Avatar: The Way of Water", "科幻片"));
+        assert!(!provider::is_blocked_movie("鬼灭之刃 柱训练篇", "日本动漫"));
+        assert!(!provider::is_blocked_movie("色·戒", "剧情片"));
+    }
 }

@@ -20,6 +20,13 @@ scraper = "0.22"
 regex = "1"
 base64 = "0.22"
 
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# UniFFI #[uniffi::export] requires owned String parameters; application-internal crate skips exhaustive # Errors/# Panics docs
+needless_pass_by_value = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+
 [profile.release]
 opt-level = "z"
 lto = true

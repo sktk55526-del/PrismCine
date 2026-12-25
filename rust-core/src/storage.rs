@@ -9,9 +9,8 @@ pub struct Storage {
 
 impl Storage {
     pub fn open<P: AsRef<Path>>(db_path: P) -> Result<Self, CoreError> {
-        let conn = Connection::open(db_path).map_err(|e| CoreError::Storage {
-            msg: e.to_string(),
-        })?;
+        let conn =
+            Connection::open(db_path).map_err(|e| CoreError::Storage { msg: e.to_string() })?;
         let storage = Self {
             conn: Mutex::new(conn),
         };
@@ -20,9 +19,8 @@ impl Storage {
     }
 
     pub fn open_in_memory() -> Result<Self, CoreError> {
-        let conn = Connection::open_in_memory().map_err(|e| CoreError::Storage {
-            msg: e.to_string(),
-        })?;
+        let conn =
+            Connection::open_in_memory().map_err(|e| CoreError::Storage { msg: e.to_string() })?;
         let storage = Self {
             conn: Mutex::new(conn),
         };
@@ -31,11 +29,15 @@ impl Storage {
     }
 
     fn init_tables(&self) -> Result<(), CoreError> {
-        let conn = self.conn.lock().map_err(|e| CoreError::Storage {
-            msg: e.to_string(),
-        })?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
         conn.execute_batch(
-            r#"
+            "
+            PRAGMA journal_mode = WAL;
+            PRAGMA busy_timeout = 5000;
+
             CREATE TABLE IF NOT EXISTS kv_settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
@@ -67,33 +69,31 @@ impl Storage {
                 added_at INTEGER NOT NULL,
                 PRIMARY KEY (movie_id, site_key)
             );
-            "#,
+            ",
         )
-        .map_err(|e| CoreError::Storage {
-            msg: e.to_string(),
-        })?;
+        .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
         Ok(())
     }
 
     pub fn set_setting(&self, key: &str, value: &str) -> Result<(), CoreError> {
-        let conn = self.conn.lock().map_err(|e| CoreError::Storage {
-            msg: e.to_string(),
-        })?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
         conn.execute(
             "INSERT INTO kv_settings (key, value) VALUES (?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![key, value],
         )
-        .map_err(|e| CoreError::Storage {
-            msg: e.to_string(),
-        })?;
+        .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
         Ok(())
     }
 
     pub fn get_setting(&self, key: &str) -> Result<Option<String>, CoreError> {
-        let conn = self.conn.lock().map_err(|e| CoreError::Storage {
-            msg: e.to_string(),
-        })?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
         let mut stmt = conn
             .prepare("SELECT value FROM kv_settings WHERE key = ?1")
             .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
@@ -114,9 +114,12 @@ impl Storage {
     }
 
     pub fn upsert_history(&self, item: &WatchHistoryItem) -> Result<(), CoreError> {
-        let conn = self.conn.lock().map_err(|e| CoreError::Storage {
-            msg: e.to_string(),
-        })?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
+        let pos_i64 = i64::try_from(item.position_sec).unwrap_or(i64::MAX);
+        let dur_i64 = i64::try_from(item.duration_sec).unwrap_or(i64::MAX);
         conn.execute(
             "INSERT INTO watch_history (
                 movie_id, site_key, title, poster_url,
@@ -137,21 +140,20 @@ impl Storage {
                 item.poster_url,
                 item.episode_index,
                 item.episode_title,
-                item.position_sec as i64,
-                item.duration_sec as i64,
+                pos_i64,
+                dur_i64,
                 item.updated_at
             ],
         )
-        .map_err(|e| CoreError::Storage {
-            msg: e.to_string(),
-        })?;
+        .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
         Ok(())
     }
 
     pub fn list_history(&self, limit: u32) -> Result<Vec<WatchHistoryItem>, CoreError> {
-        let conn = self.conn.lock().map_err(|e| CoreError::Storage {
-            msg: e.to_string(),
-        })?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
         let mut stmt = conn
             .prepare(
                 "SELECT movie_id, site_key, title, poster_url, episode_index,
@@ -163,6 +165,8 @@ impl Storage {
             .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
         let rows = stmt
             .query_map(params![limit], |row| {
+                let raw_pos: i64 = row.get(6)?;
+                let raw_dur: i64 = row.get(7)?;
                 Ok(WatchHistoryItem {
                     movie_id: row.get(0)?,
                     site_key: row.get(1)?,
@@ -170,8 +174,8 @@ impl Storage {
                     poster_url: row.get(3)?,
                     episode_index: row.get(4)?,
                     episode_title: row.get(5)?,
-                    position_sec: row.get::<_, i64>(6)?.max(0) as u64,
-                    duration_sec: row.get::<_, i64>(7)?.max(0) as u64,
+                    position_sec: u64::try_from(raw_pos).unwrap_or(0),
+                    duration_sec: u64::try_from(raw_dur).unwrap_or(0),
                     updated_at: row.get(8)?,
                 })
             })
@@ -185,9 +189,10 @@ impl Storage {
     }
 
     pub fn toggle_favorite(&self, movie: &MovieSummary, now: i64) -> Result<bool, CoreError> {
-        let conn = self.conn.lock().map_err(|e| CoreError::Storage {
-            msg: e.to_string(),
-        })?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
         let deleted = conn
             .execute(
                 "DELETE FROM favorites WHERE movie_id = ?1 AND site_key = ?2",
@@ -222,9 +227,10 @@ impl Storage {
     }
 
     pub fn list_favorites(&self) -> Result<Vec<MovieSummary>, CoreError> {
-        let conn = self.conn.lock().map_err(|e| CoreError::Storage {
-            msg: e.to_string(),
-        })?;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
         let mut stmt = conn
             .prepare(
                 "SELECT movie_id, site_key, site_name, title, poster_url,

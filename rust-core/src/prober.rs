@@ -1,13 +1,36 @@
 use crate::models::{PlayLine, SourceSite};
+use std::cmp::Ordering;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
+
+const MAX_CONCURRENT_PROBES: usize = 20;
 
 fn is_html_content_type(resp: &reqwest::Response) -> bool {
     resp.headers()
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
-        .map(|s| s.to_ascii_lowercase().contains("text/html"))
-        .unwrap_or(false)
+        .is_some_and(|s| s.to_ascii_lowercase().contains("text/html"))
+}
+
+fn elapsed_ms(start: Instant) -> u32 {
+    u32::try_from(start.elapsed().as_millis()).unwrap_or(u32::MAX)
+}
+
+fn cmp_health_and_latency(
+    a_healthy: bool,
+    a_latency: Option<u32>,
+    b_healthy: bool,
+    b_latency: Option<u32>,
+) -> Ordering {
+    match (a_healthy, b_healthy) {
+        (true, false) => Ordering::Less,
+        (false, true) => Ordering::Greater,
+        _ => a_latency
+            .unwrap_or(u32::MAX)
+            .cmp(&b_latency.unwrap_or(u32::MAX)),
+    }
 }
 
 async fn probe_url(client: &reqwest::Client, url: &str, reject_html: bool) -> (bool, Option<u32>) {
@@ -17,7 +40,7 @@ async fn probe_url(client: &reqwest::Client, url: &str, reject_html: bool) -> (b
             if reject_html && is_html_content_type(&resp) {
                 return (false, None);
             }
-            (true, Some(start.elapsed().as_millis() as u32))
+            (true, Some(elapsed_ms(start)))
         }
         Ok(_) => {
             // Fallback to lightweight GET if server rejects HEAD
@@ -26,7 +49,7 @@ async fn probe_url(client: &reqwest::Client, url: &str, reject_html: bool) -> (b
                     if reject_html && is_html_content_type(&r) {
                         return (false, None);
                     }
-                    (true, Some(start.elapsed().as_millis() as u32))
+                    (true, Some(elapsed_ms(start)))
                 }
                 _ => (false, None),
             }
@@ -35,7 +58,7 @@ async fn probe_url(client: &reqwest::Client, url: &str, reject_html: bool) -> (b
     }
 }
 
-/// Concurrently probes all configured sites and sorts healthy fastest sites first.
+/// Concurrently probes all configured sites (bounded concurrency) and sorts healthy fastest sites first.
 pub async fn probe_sites(sites: Vec<SourceSite>) -> Vec<SourceSite> {
     let Ok(client) = reqwest::Client::builder()
         .timeout(Duration::from_secs(4))
@@ -45,10 +68,15 @@ pub async fn probe_sites(sites: Vec<SourceSite>) -> Vec<SourceSite> {
         return sites;
     };
 
+    let sem = Arc::new(Semaphore::new(MAX_CONCURRENT_PROBES));
     let mut set = JoinSet::new();
     for mut site in sites {
         let c = client.clone();
+        let sem_c = sem.clone();
         set.spawn(async move {
+            let Ok(_permit) = sem_c.acquire_owned().await else {
+                return site;
+            };
             let target = crate::web_crawler::probe_target(&site.api_url)
                 .unwrap_or_else(|| site.api_url.clone());
             let (ok, ms) = probe_url(&c, &target, false).await;
@@ -65,18 +93,11 @@ pub async fn probe_sites(sites: Vec<SourceSite>) -> Vec<SourceSite> {
         }
     }
 
-    out.sort_by(|a, b| match (a.healthy, b.healthy) {
-        (true, false) => std::cmp::Ordering::Less,
-        (false, true) => std::cmp::Ordering::Greater,
-        _ => a
-            .latency_ms
-            .unwrap_or(u32::MAX)
-            .cmp(&b.latency_ms.unwrap_or(u32::MAX)),
-    });
+    out.sort_by(|a, b| cmp_health_and_latency(a.healthy, a.latency_ms, b.healthy, b.latency_ms));
     out
 }
 
-/// Concurrently probes the first episode URL of each PlayLine and sorts fastest playable streams first.
+/// Concurrently probes the first episode URL of each `PlayLine` and sorts fastest playable streams first.
 /// Skips probing when there is only 1 line so movie details open instantly.
 pub async fn probe_play_lines(lines: Vec<PlayLine>) -> Vec<PlayLine> {
     if lines.len() <= 1 {
@@ -90,10 +111,15 @@ pub async fn probe_play_lines(lines: Vec<PlayLine>) -> Vec<PlayLine> {
         return lines;
     };
 
+    let sem = Arc::new(Semaphore::new(MAX_CONCURRENT_PROBES));
     let mut set = JoinSet::new();
     for mut line in lines {
         let c = client.clone();
+        let sem_c = sem.clone();
         set.spawn(async move {
+            let Ok(_permit) = sem_c.acquire_owned().await else {
+                return line;
+            };
             if let Some(first) = line.episodes.first() {
                 let (ok, ms) = probe_url(&c, &first.stream_url, true).await;
                 line.healthy = ok;
@@ -110,13 +136,56 @@ pub async fn probe_play_lines(lines: Vec<PlayLine>) -> Vec<PlayLine> {
         }
     }
 
-    out.sort_by(|a, b| match (a.healthy, b.healthy) {
-        (true, false) => std::cmp::Ordering::Less,
-        (false, true) => std::cmp::Ordering::Greater,
-        _ => a
-            .latency_ms
-            .unwrap_or(u32::MAX)
-            .cmp(&b.latency_ms.unwrap_or(u32::MAX)),
-    });
+    out.sort_by(|a, b| cmp_health_and_latency(a.healthy, a.latency_ms, b.healthy, b.latency_ms));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sorts_healthy_fastest_sites_before_slow_and_unhealthy() {
+        let mut sites = [
+            SourceSite {
+                key: "dead".into(),
+                name: "Dead".into(),
+                api_url: "https://dead.example".into(),
+                enabled: true,
+                latency_ms: Some(10),
+                healthy: false,
+            },
+            SourceSite {
+                key: "slow".into(),
+                name: "Slow".into(),
+                api_url: "https://slow.example".into(),
+                enabled: true,
+                latency_ms: Some(420),
+                healthy: true,
+            },
+            SourceSite {
+                key: "fast".into(),
+                name: "Fast".into(),
+                api_url: "https://fast.example".into(),
+                enabled: true,
+                latency_ms: Some(35),
+                healthy: true,
+            },
+            SourceSite {
+                key: "unknown".into(),
+                name: "Unknown".into(),
+                api_url: "https://unknown.example".into(),
+                enabled: true,
+                latency_ms: None,
+                healthy: true,
+            },
+        ];
+
+        sites.sort_by(|a, b| {
+            cmp_health_and_latency(a.healthy, a.latency_ms, b.healthy, b.latency_ms)
+        });
+
+        let keys: Vec<&str> = sites.iter().map(|s| s.key.as_str()).collect();
+        assert_eq!(keys, vec!["fast", "slow", "unknown", "dead"]);
+    }
 }

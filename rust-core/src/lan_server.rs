@@ -1,6 +1,11 @@
+use crate::models::CoreError;
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::time::{timeout, Duration};
+
+const MAX_REQUEST_BYTES: usize = 16_384;
+const READ_TIMEOUT: Duration = Duration::from_secs(5);
 
 const PUSH_PAGE_HTML: &str = r#"<!DOCTYPE html>
 <html lang="zh-CN">
@@ -43,15 +48,66 @@ const PUSH_PAGE_HTML: &str = r#"<!DOCTYPE html>
 </body>
 </html>"#;
 
-/// Starts a lightweight LAN HTTP server so phones can scan TV QR code and push a subscription URL.
-pub async fn start_lan_push_server<F>(port: u16, on_push: Arc<F>) -> Result<u16, String>
+/// Reads a bounded HTTP/1.1 request (headers + full `Content-Length` body) within `READ_TIMEOUT`,
+/// preventing split-packet POST truncation and slow-client task leaks.
+async fn read_http_request(stream: &mut TcpStream) -> Option<String> {
+    let mut buf = Vec::with_capacity(2048);
+    let mut chunk = [0u8; 2048];
+    let read_res = timeout(READ_TIMEOUT, async {
+        loop {
+            let n = stream.read(&mut chunk).await?;
+            if n == 0 {
+                break;
+            }
+            let remaining = MAX_REQUEST_BYTES.saturating_sub(buf.len());
+            buf.extend_from_slice(&chunk[..n.min(remaining)]);
+            if buf.len() >= MAX_REQUEST_BYTES {
+                break;
+            }
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                let headers = String::from_utf8_lossy(&buf[..pos]);
+                let content_length = headers
+                    .lines()
+                    .find_map(|line| {
+                        let (name, val) = line.split_once(':')?;
+                        if name.trim().eq_ignore_ascii_case("content-length") {
+                            val.trim().parse::<usize>().ok()
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or(0);
+                if buf.len() >= pos + 4 + content_length {
+                    break;
+                }
+            }
+        }
+        std::io::Result::Ok(())
+    })
+    .await;
+
+    if read_res.is_err() || buf.is_empty() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&buf).into_owned())
+}
+
+/// Starts a lightweight LAN HTTP server so phones can scan the TV QR code and push a subscription URL.
+pub async fn start_lan_push_server<F>(port: u16, on_push: Arc<F>) -> Result<u16, CoreError>
 where
     F: Fn(String) + Send + Sync + 'static,
 {
     let listener = TcpListener::bind(("0.0.0.0", port))
         .await
-        .map_err(|e| e.to_string())?;
-    let actual_port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        .map_err(|e| CoreError::Network {
+            msg: format!("bind LAN push server on port {port}: {e}"),
+        })?;
+    let actual_port = listener
+        .local_addr()
+        .map_err(|e| CoreError::Network {
+            msg: format!("read LAN push server addr: {e}"),
+        })?
+        .port();
 
     tokio::spawn(async move {
         loop {
@@ -60,31 +116,25 @@ where
             };
             let cb = on_push.clone();
             tokio::spawn(async move {
-                let mut buf = vec![0u8; 8192];
-                let Ok(n) = stream.read(&mut buf).await else {
+                let Some(req) = read_http_request(&mut stream).await else {
                     return;
                 };
-                if n == 0 {
-                    return;
-                }
-                let req = String::from_utf8_lossy(&buf[..n]);
                 if req.starts_with("POST /push") {
                     if let Some((_, body)) = req.split_once("\r\n\r\n") {
                         let pushed_url = body.trim().to_string();
                         if pushed_url.starts_with("http://") || pushed_url.starts_with("https://") {
                             cb(pushed_url);
-                            let resp = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK";
+                            let resp = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nOK";
                             let _ = stream.write_all(resp.as_bytes()).await;
                             return;
                         }
                     }
-                    let resp = "HTTP/1.1 400 Bad Request\r\nContent-Length: 11\r\n\r\nInvalid URL";
+                    let resp = "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 11\r\n\r\nInvalid URL";
                     let _ = stream.write_all(resp.as_bytes()).await;
                 } else {
                     let resp = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\n\r\n{}",
-                        PUSH_PAGE_HTML.len(),
-                        PUSH_PAGE_HTML
+                        "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\n\r\n{PUSH_PAGE_HTML}",
+                        PUSH_PAGE_HTML.len()
                     );
                     let _ = stream.write_all(resp.as_bytes()).await;
                 }
@@ -93,4 +143,73 @@ where
     });
 
     Ok(actual_port)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    #[tokio::test]
+    async fn handles_split_packet_post_push_and_rejects_invalid_url() {
+        let received = Arc::new(Mutex::new(Vec::<String>::new()));
+        let rec_cb = received.clone();
+        let port = start_lan_push_server(
+            0,
+            Arc::new(move |url: String| {
+                rec_cb.lock().expect("lock").push(url);
+            }),
+        )
+        .await
+        .expect("start server");
+
+        // 1) Simulate browser splitting HTTP headers and POST body into two TCP packets
+        let body = "https://example.com/tv-sub.json";
+        let headers = format!(
+            "POST /push HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        );
+        let mut s1 = TcpStream::connect(("127.0.0.1", port))
+            .await
+            .expect("connect");
+        s1.write_all(headers.as_bytes()).await.expect("write hdr");
+        s1.flush().await.expect("flush hdr");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        s1.write_all(body.as_bytes()).await.expect("write body");
+        s1.flush().await.expect("flush body");
+
+        let mut resp1 = String::new();
+        s1.read_to_string(&mut resp1).await.expect("read resp");
+        assert!(resp1.starts_with("HTTP/1.1 200 OK"), "resp1={resp1}");
+        assert_eq!(received.lock().expect("lock").as_slice(), &[body]);
+
+        // 2) Reject non-http URL with 400 Bad Request
+        let bad = "ftp://bad.example/sub.json";
+        let bad_req = format!(
+            "POST /push HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: {}\r\n\r\n{bad}",
+            bad.len()
+        );
+        let mut s2 = TcpStream::connect(("127.0.0.1", port))
+            .await
+            .expect("connect2");
+        s2.write_all(bad_req.as_bytes()).await.expect("write bad");
+        let mut resp2 = String::new();
+        s2.read_to_string(&mut resp2).await.expect("read resp2");
+        assert!(
+            resp2.starts_with("HTTP/1.1 400 Bad Request"),
+            "resp2={resp2}"
+        );
+
+        // 3) GET / returns the HTML page
+        let mut s3 = TcpStream::connect(("127.0.0.1", port))
+            .await
+            .expect("connect3");
+        s3.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .await
+            .expect("write get");
+        let mut resp3 = String::new();
+        s3.read_to_string(&mut resp3).await.expect("read resp3");
+        assert!(resp3.starts_with("HTTP/1.1 200 OK"));
+        assert!(resp3.contains("PrismCine 电视扫码推源"));
+    }
 }

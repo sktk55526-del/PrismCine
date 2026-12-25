@@ -13,15 +13,17 @@ use crate::storage::Storage;
 use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::runtime::Runtime;
+use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
 uniffi::setup_scaffolding!();
 
+const MAX_CONCURRENT_SEARCHES: usize = 24;
+
 fn now_unix() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 
 #[derive(uniffi::Object)]
@@ -36,7 +38,7 @@ impl CineDeckEngine {
     #[uniffi::constructor]
     pub fn new(db_path: String) -> Result<Arc<Self>, CoreError> {
         let rt = Runtime::new().map_err(|e| CoreError::Storage {
-            msg: format!("Failed to start Tokio runtime: {}", e),
+            msg: format!("Failed to start Tokio runtime: {e}"),
         })?;
         let storage = if db_path == ":memory:" {
             Arc::new(Storage::open_in_memory()?)
@@ -69,8 +71,7 @@ impl CineDeckEngine {
         let hw_decode = self
             .storage
             .get_setting("hw_decode")?
-            .map(|v| v != "false")
-            .unwrap_or(true);
+            .is_none_or(|v| v != "false");
         let skip_intro_sec = self
             .storage
             .get_setting("skip_intro_sec")?
@@ -121,31 +122,31 @@ impl CineDeckEngine {
         let fetched = self.rt.block_on(config::fetch_subscription(&url))?;
         let probed = self.rt.block_on(prober::probe_sites(fetched));
         self.storage.set_setting("subscription_url", &url)?;
-        let json = serde_json::to_string(&probed).map_err(|e| CoreError::Parse {
-            msg: e.to_string(),
-        })?;
+        let json =
+            serde_json::to_string(&probed).map_err(|e| CoreError::Parse { msg: e.to_string() })?;
         self.storage.set_setting("sites_json", &json)?;
 
-        if let Ok(mut guard) = self.sites.write() {
-            *guard = probed.clone();
-        }
+        let mut guard = self.sites.write().map_err(|e| CoreError::Storage {
+            msg: format!("sites lock poisoned: {e}"),
+        })?;
+        guard.clone_from(&probed);
         Ok(probed)
     }
 
     /// Imports raw subscription JSON directly (handy for offline/default bundle testing).
     pub fn import_subscription_json(&self, raw_json: String) -> Result<Vec<SourceSite>, CoreError> {
         let parsed = config::parse_subscription_json(&raw_json)?;
-        let json = serde_json::to_string(&parsed).map_err(|e| CoreError::Parse {
-            msg: e.to_string(),
-        })?;
+        let json =
+            serde_json::to_string(&parsed).map_err(|e| CoreError::Parse { msg: e.to_string() })?;
         self.storage.set_setting("sites_json", &json)?;
-        if let Ok(mut guard) = self.sites.write() {
-            *guard = parsed.clone();
-        }
+        let mut guard = self.sites.write().map_err(|e| CoreError::Storage {
+            msg: format!("sites lock poisoned: {e}"),
+        })?;
+        guard.clone_from(&parsed);
         Ok(parsed)
     }
 
-    /// Fetches dynamic categories directly from the active MacCMS site (`ac=list`).
+    /// Fetches dynamic categories directly from the active `MacCMS` site (`ac=list`).
     pub fn fetch_categories(
         &self,
         site_key: Option<String>,
@@ -188,11 +189,14 @@ impl CineDeckEngine {
             msg: "No active source site configured".to_string(),
         })?;
 
-        self.rt
-            .block_on(provider::fetch_latest(&target, category_id.as_deref(), page))
+        self.rt.block_on(provider::fetch_latest(
+            &target,
+            category_id.as_deref(),
+            page,
+        ))
     }
 
-    /// Fetches latest movies from the fastest healthy site (or a specific site_key).
+    /// Fetches latest movies from the fastest healthy site (or a specific `site_key`).
     pub fn fetch_home_feed(
         &self,
         site_key: Option<String>,
@@ -201,7 +205,7 @@ impl CineDeckEngine {
         self.fetch_category_feed(site_key, None, page)
     }
 
-    /// Searches across all enabled sites concurrently and merges results fastest-first.
+    /// Searches across all enabled sites concurrently (bounded concurrency) and merges results fastest-first.
     pub fn search_all(&self, keyword: String) -> Result<Vec<MovieSummary>, CoreError> {
         let kw = keyword.trim().to_string();
         if kw.is_empty() {
@@ -217,10 +221,17 @@ impl CineDeckEngine {
             .collect();
 
         Ok(self.rt.block_on(async move {
+            let sem = Arc::new(Semaphore::new(MAX_CONCURRENT_SEARCHES));
             let mut set = JoinSet::new();
             for site in sites {
                 let q = kw.clone();
-                set.spawn(async move { provider::search_site(&site, &q).await.unwrap_or_default() });
+                let sem_c = sem.clone();
+                set.spawn(async move {
+                    let Ok(_permit) = sem_c.acquire_owned().await else {
+                        return Vec::new();
+                    };
+                    provider::search_site(&site, &q).await.unwrap_or_default()
+                });
             }
             let mut merged = Vec::new();
             while let Some(res) = set.join_next().await {
@@ -247,7 +258,7 @@ impl CineDeckEngine {
             .find(|s| s.key == site_key)
             .cloned()
             .ok_or_else(|| CoreError::InvalidInput {
-                msg: format!("Unknown site key: {}", site_key),
+                msg: format!("Unknown site key: {site_key}"),
             })?;
 
         self.rt.block_on(provider::fetch_detail(&site, &movie_id))
@@ -280,7 +291,6 @@ impl CineDeckEngine {
         });
         self.rt
             .block_on(lan_server::start_lan_push_server(port, cb))
-            .map_err(|msg| CoreError::Network { msg })
     }
 }
 
@@ -298,7 +308,10 @@ mod tests {
         assert_eq!(lines[0].episodes.len(), 2);
         assert_eq!(lines[0].episodes[1].title, "第02集");
         assert_eq!(lines[1].name, "蓝光备用");
-        assert_eq!(lines[1].episodes[0].stream_url, "https://bak.example.com/4k.m3u8");
+        assert_eq!(
+            lines[1].episodes[0].stream_url,
+            "https://bak.example.com/4k.m3u8"
+        );
     }
 
     #[test]
@@ -326,7 +339,10 @@ mod tests {
         let sites = config::parse_subscription_json(raw_tvbox).expect("tvbox parse");
         assert_eq!(sites.len(), 1);
         assert_eq!(sites[0].key, "vod_1");
-        assert_eq!(sites[0].api_url, "https://cj.example.com/api.php/provide/vod/");
+        assert_eq!(
+            sites[0].api_url,
+            "https://cj.example.com/api.php/provide/vod/"
+        );
     }
 
     #[test]
@@ -340,11 +356,15 @@ mod tests {
     fn sqlite_history_favorites_and_subscription_import_work() {
         let engine = CineDeckEngine::new(":memory:".to_string()).expect("engine init");
         let raw_sub = r#"{"sites":[{"key":"main","name":"极速主线","api":"https://example.com/api.php/provide/vod/"}]}"#;
-        let sites = engine.import_subscription_json(raw_sub.to_string()).expect("import");
+        let sites = engine
+            .import_subscription_json(raw_sub.to_string())
+            .expect("import");
         assert_eq!(sites.len(), 1);
         assert_eq!(sites[0].name, "极速主线");
 
-        engine.save_ui_preferences(52, true, 90, 120).expect("prefs");
+        engine
+            .save_ui_preferences(52, true, 90, 120)
+            .expect("prefs");
         let cfg = engine.get_config().expect("cfg");
         assert_eq!(cfg.glass_opacity, 52);
         assert!(cfg.hw_decode);
@@ -354,12 +374,12 @@ mod tests {
                 movie_id: "42".into(),
                 site_key: "main".into(),
                 title: "三体".into(),
-                poster_url: "".into(),
+                poster_url: String::new(),
                 episode_index: 7,
                 episode_title: "第07集".into(),
                 position_sec: 1694,
                 duration_sec: 2700,
-                updated_at: 1700000000,
+                updated_at: 1_700_000_000,
             })
             .expect("save history");
 
@@ -374,7 +394,7 @@ mod tests {
                 site_key: "main".into(),
                 site_name: "极速主线".into(),
                 title: "三体".into(),
-                poster_url: "".into(),
+                poster_url: String::new(),
                 year: "2023".into(),
                 category: "剧集".into(),
                 quality: "4K HDR".into(),
@@ -421,7 +441,10 @@ mod tests {
 
         assert!(provider::is_blocked_movie("某片", "伦理片"));
         assert!(provider::is_blocked_movie("某里番第1集", "动漫"));
-        assert!(!provider::is_blocked_movie("Avatar: The Way of Water", "科幻片"));
+        assert!(!provider::is_blocked_movie(
+            "Avatar: The Way of Water",
+            "科幻片"
+        ));
         assert!(!provider::is_blocked_movie("鬼灭之刃 柱训练篇", "日本动漫"));
         assert!(!provider::is_blocked_movie("色·戒", "剧情片"));
     }

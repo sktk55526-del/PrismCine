@@ -3,8 +3,83 @@ use serde::Serialize;
 use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
+
+const MAX_CONCURRENT_VERIFY: usize = 24;
+
+const SYNC_EXTRA_BLOCKED: &[&str] = &[
+    "🔞",
+    "黑料",
+    "souav",
+    " av",
+    "av ",
+    "無修正",
+    "内射",
+    "丝袜",
+    "群p",
+    "肉体",
+    "美穴",
+    "中出",
+    "奶头",
+    "骚穴",
+    "下海",
+    "辣椒",
+    "沙鱼",
+    "玉兔",
+    "森林",
+    "155",
+    "鸡坤",
+    "滴滴",
+    "大奶",
+    "乐播",
+    "奥斯卡",
+    "嘿嘿",
+    "破她处",
+    "一本道",
+    "caribbean",
+    "heyzo",
+    "色色",
+    "奶香",
+    "跳蛋",
+    "口交",
+    "漏出",
+    "露出",
+    "调教",
+    "少妇",
+    "自慰",
+    "逼里",
+    "腥期",
+    "av在线",
+    "精品 采集",
+    "黄瓜",
+    "草莓",
+    "香蕉",
+    "小鸡",
+    "黄色",
+    "ckzy",
+    "ck资源",
+    "老色逼",
+    "色逼",
+    "啪啪",
+    "野战",
+    "fingering",
+    "4p",
+    "白虎",
+    "翘臀",
+    "已婚妇女",
+    "炮神",
+    "性爱",
+    "约炮",
+    "色猫",
+    "91",
+    "麻花",
+    "撸",
+    "淫",
+    "骚",
+];
 
 #[derive(Debug, Serialize)]
 struct CleanOutput {
@@ -26,24 +101,16 @@ struct CleanSite {
 }
 
 fn canonical_api(url: &str) -> String {
-    let trimmed = url.trim().trim_end_matches('/');
-    trimmed.split('?').next().unwrap_or(trimmed).to_ascii_lowercase()
+    let base = url.trim().split('?').next().unwrap_or("");
+    base.trim_end_matches('/').to_ascii_lowercase()
 }
 
 fn is_nsfw_or_junk(name: &str, sample_title: &str) -> bool {
-    let combined = format!("{} {}", name, sample_title).to_ascii_lowercase();
-    let blocked = [
-        "🔞", "麻豆", "番号", "黑料", "souav", " av", "av ", "18禁", "無修正", "有码",
-        "内射", "巨乳", "丝袜", "群p", "肉体", "美穴", "中出", "奶头", "骚穴", "下海",
-        "辣椒", "沙鱼", "玉兔", "森林", "155", "鸡坤", "滴滴", "大奶", "乐播", "奥斯卡",
-        "嘿嘿", "破她处", "杏吧", "一本道", "caribbean", "heyzo", "色色", "福利", "伦理",
-        "奶香", "跳蛋", "口交", "漏出", "露出", "调教", "少妇", "人妻", "熟女", "自慰",
-        "逼里", "腥期", "成人", "情色", "av在线", "精品 采集", "黄瓜", "草莓", "香蕉",
-        "小鸡", "黄色", "ckzy", "ck资源", "老色逼", "色逼", "啪啪", "野战", "fingering",
-        "porn", "xxx", "4p", "白虎", "翘臀", "已婚妇女", "炮神", "性爱", "约炮", "偷拍",
-        "三级", "里番", "写真", "色猫", "草榴", "91", "麻花", "撸", "淫", "骚",
-    ];
-    blocked.iter().any(|kw| combined.contains(kw))
+    if provider::is_blocked_movie(sample_title, name) || provider::is_blocked_category(name) {
+        return true;
+    }
+    let combined = format!("{name} {sample_title}").to_ascii_lowercase();
+    SYNC_EXTRA_BLOCKED.iter().any(|kw| combined.contains(kw))
 }
 
 fn clean_site_name(raw: &str) -> String {
@@ -56,14 +123,10 @@ fn clean_site_name(raw: &str) -> String {
             break;
         }
     }
-    // Remove decorative symbols & emojis
     let cleaned: String = s
         .chars()
         .filter(|c| {
-            c.is_alphanumeric()
-                || ('\u{4E00}'..='\u{9FFF}').contains(c)
-                || *c == '-'
-                || *c == ' '
+            c.is_alphanumeric() || ('\u{4E00}'..='\u{9FFF}').contains(c) || *c == '-' || *c == ' '
         })
         .collect();
     let out = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -74,11 +137,11 @@ fn clean_site_name(raw: &str) -> String {
     }
 }
 
-/// Deeply verifies a candidate site:
+/// Deeply verifies a candidate site using a shared HTTP client:
 /// 1) Fetches latest page 1 (must return valid JSON movie list)
 /// 2) Filters out adult/NSFW sites so living-room TV stays family-safe
-/// 3) Fetches detail of first movie and ACTUALLY downloads the first m3u8 stream to verify `#EXTM3U`
-async fn verify_site(site: SourceSite) -> Option<CleanSite> {
+/// 3) Fetches detail of first movie and genuinely downloads the first m3u8 stream to verify `#EXTM3U`
+async fn verify_site(client: &reqwest::Client, site: SourceSite) -> Option<CleanSite> {
     let start = Instant::now();
     let list = provider::fetch_latest(&site, None, 1).await.ok()?;
     let first = list.into_iter().next()?;
@@ -87,7 +150,6 @@ async fn verify_site(site: SourceSite) -> Option<CleanSite> {
     }
     let detail = provider::fetch_detail(&site, &first.id).await.ok()?;
 
-    // Find first playable episode URL and genuinely test downloading its m3u8/media header
     let first_url = detail
         .lines
         .iter()
@@ -95,14 +157,12 @@ async fn verify_site(site: SourceSite) -> Option<CleanSite> {
         .map(|e| e.stream_url.as_str())
         .next()?;
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(6))
-        .danger_accept_invalid_certs(true)
-        .user_agent("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
-        .build()
+    let resp = client
+        .get(first_url)
+        .header("Range", "bytes=0-1024")
+        .send()
+        .await
         .ok()?;
-
-    let resp = client.get(first_url).header("Range", "bytes=0-1024").send().await.ok()?;
     if !(resp.status().is_success() || resp.status().as_u16() == 206) {
         return None;
     }
@@ -122,7 +182,7 @@ async fn verify_site(site: SourceSite) -> Option<CleanSite> {
         }
     }
 
-    let ms = start.elapsed().as_millis() as u32;
+    let ms = u32::try_from(start.elapsed().as_millis()).unwrap_or(u32::MAX);
     Some(CleanSite {
         key: site.key,
         name: clean_site_name(&site.name),
@@ -133,77 +193,7 @@ async fn verify_site(site: SourceSite) -> Option<CleanSite> {
     })
 }
 
-#[tokio::main]
-async fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    let input_path = args
-        .get(1)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("../sources/upstream.txt"));
-    let output_path = args
-        .get(2)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("../sources/cinedeck.json"));
-
-    let raw_list = fs::read_to_string(&input_path).unwrap_or_else(|e| {
-        eprintln!("无法读取上游清单 {:?}: {}", input_path, e);
-        std::process::exit(1);
-    });
-
-    let urls: Vec<String> = raw_list
-        .lines()
-        .map(|l| l.trim())
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .map(|l| l.to_string())
-        .collect();
-
-    println!("[1/3] 读取到 {} 个上游订阅链接，开始拉取解析...", urls.len());
-
-    let mut candidates: Vec<SourceSite> = Vec::new();
-    let mut seen_apis: HashSet<String> = HashSet::new();
-
-    for url in &urls {
-        println!("  -> 拉取: {}", url);
-        match config::fetch_subscription(url).await {
-            Ok(sites) => {
-                println!("     解析出 {} 个 HTTP JSON 候选站", sites.len());
-                for s in sites {
-                    let norm = canonical_api(&s.api_url);
-                    if seen_apis.insert(norm) {
-                        candidates.push(s);
-                    }
-                }
-            }
-            Err(e) => {
-                eprintln!("     跳过（拉取/解析失败）: {}", e);
-            }
-        }
-    }
-
-    println!(
-        "[2/3] 去重后共 {} 个候选站，开始并发真实验证（拉列表 + 抽查直链 m3u8）...",
-        candidates.len()
-    );
-
-    let mut set = JoinSet::new();
-    for site in candidates {
-        set.spawn(async move { verify_site(site).await });
-    }
-
-    let mut verified: Vec<CleanSite> = Vec::new();
-    while let Some(res) = set.join_next().await {
-        if let Ok(Some(clean)) = res {
-            println!(
-                "  [OK] {:>4}ms | {} (抽查: {})",
-                clean.latency_ms, clean.name, clean.sample_title
-            );
-            verified.push(clean);
-        }
-    }
-
-    verified.sort_by_key(|s| s.latency_ms);
-
-    // Deduplicate by canonical domain host + cleaned name, UNLIMITED (keep every verified independent host!)
+fn dedup_curated_sites(verified: Vec<CleanSite>) -> Vec<CleanSite> {
     let mut seen_hosts: HashSet<String> = HashSet::new();
     let mut seen_names: HashSet<String> = HashSet::new();
     let mut curated: Vec<CleanSite> = Vec::new();
@@ -225,11 +215,100 @@ async fn main() {
             curated.push(s);
         }
     }
+    curated
+}
+
+#[tokio::main]
+async fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let input_path = args
+        .get(1)
+        .map_or_else(|| PathBuf::from("../sources/upstream.txt"), PathBuf::from);
+    let output_path = args
+        .get(2)
+        .map_or_else(|| PathBuf::from("../sources/cinedeck.json"), PathBuf::from);
+
+    let raw_list = fs::read_to_string(&input_path).unwrap_or_else(|e| {
+        eprintln!("无法读取上游清单 {}: {e}", input_path.display());
+        std::process::exit(1);
+    });
+
+    let urls: Vec<String> = raw_list
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(str::to_string)
+        .collect();
+
+    println!(
+        "[1/3] 读取到 {} 个上游订阅链接，开始拉取解析...",
+        urls.len()
+    );
+
+    let mut candidates: Vec<SourceSite> = Vec::new();
+    let mut seen_apis: HashSet<String> = HashSet::new();
+
+    for url in &urls {
+        println!("  -> 拉取: {url}");
+        match config::fetch_subscription(url).await {
+            Ok(sites) => {
+                println!("     解析出 {} 个 HTTP JSON 候选站", sites.len());
+                for s in sites {
+                    let norm = canonical_api(&s.api_url);
+                    if seen_apis.insert(norm) {
+                        candidates.push(s);
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("     跳过（拉取/解析失败）: {e}");
+            }
+        }
+    }
+
+    println!(
+        "[2/3] 去重后共 {} 个候选站，开始并发真实验证（拉列表 + 抽查直链 m3u8）...",
+        candidates.len()
+    );
+
+    let shared_client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(6))
+        .pool_max_idle_per_host(8)
+        .user_agent("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
+        .build()
+        .unwrap_or_else(|e| {
+            eprintln!("初始化 HTTP 客户端失败: {e}");
+            std::process::exit(1);
+        });
+
+    let sem = Arc::new(Semaphore::new(MAX_CONCURRENT_VERIFY));
+    let mut set = JoinSet::new();
+    for site in candidates {
+        let client_c = shared_client.clone();
+        let sem_c = sem.clone();
+        set.spawn(async move {
+            let _permit = sem_c.acquire_owned().await.ok()?;
+            verify_site(&client_c, site).await
+        });
+    }
+
+    let mut verified: Vec<CleanSite> = Vec::new();
+    while let Some(res) = set.join_next().await {
+        if let Ok(Some(clean)) = res {
+            println!(
+                "  [OK] {:>4}ms | {} (抽查: {})",
+                clean.latency_ms, clean.name, clean.sample_title
+            );
+            verified.push(clean);
+        }
+    }
+
+    verified.sort_by_key(|s| s.latency_ms);
+    let curated = dedup_curated_sites(verified);
 
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
 
     let out = CleanOutput {
         version: 1,
@@ -243,12 +322,34 @@ async fn main() {
     }
     let json = serde_json::to_string_pretty(&out).expect("serialize clean json");
     fs::write(&output_path, json).unwrap_or_else(|e| {
-        eprintln!("写入输出文件 {:?} 失败: {}", output_path, e);
+        eprintln!("写入输出文件 {} 失败: {e}", output_path.display());
         std::process::exit(1);
     });
 
     println!(
-        "[3/3] 完成！共洗出 {} 个 100% 可直连秒播的金牌站点，已保存到 {:?}",
-        out.total_healthy, output_path
+        "[3/3] 完成！共洗出 {} 个 100% 可直连秒播的金牌站点，已保存到 {}",
+        out.total_healthy,
+        output_path.display()
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleans_site_names_and_normalizes_urls() {
+        assert_eq!(clean_site_name("[极速][VIP] 🚀非凡资源 "), "非凡资源");
+        assert_eq!(
+            canonical_api("https://CJ.Example.com/api.php/provide/vod/?ac=list"),
+            "https://cj.example.com/api.php/provide/vod"
+        );
+    }
+
+    #[test]
+    fn filters_nsfw_using_shared_provider_and_sync_lists() {
+        assert!(is_nsfw_or_junk("麻豆资源", "某片"));
+        assert!(is_nsfw_or_junk("正常站", "里番第1集"));
+        assert!(!is_nsfw_or_junk("非凡资源", "凡人修仙传"));
+    }
 }

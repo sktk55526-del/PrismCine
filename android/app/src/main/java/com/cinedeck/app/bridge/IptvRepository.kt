@@ -73,15 +73,6 @@ object IptvRepository {
             )
         ),
         IptvSourcePreset(
-            id = "open_uhd_live",
-            label = "真 2K/4K 开源演示频道",
-            urls = listOf(
-                "https://gh-proxy.com/https://raw.githubusercontent.com/sktk55526-del/PrismCine/main/sources/open_uhd.m3u",
-                "https://cdn.jsdelivr.net/gh/sktk55526-del/PrismCine@main/sources/open_uhd.m3u",
-                "https://raw.githubusercontent.com/sktk55526-del/PrismCine/main/sources/open_uhd.m3u"
-            )
-        ),
-        IptvSourcePreset(
             id = "guovin_ipv4",
             label = "Guovin 测速 IPv4",
             urls = listOf(

@@ -278,15 +278,25 @@ fun TvAppShell(
         homeBoard = board
         navState.focusedIndex = 0
         scope.launch {
-            if (board == "站内最新") {
-                if (siteLatestMovies.isNotEmpty()) movies = siteLatestMovies
-            } else {
-                val douban = repo.loadDoubanHot(board)
-                if (douban.isNotEmpty()) {
-                    movies = douban
-                    PosterImageLoader.prefetch(context, douban.map { it.posterUrl }, maxCount = 24)
-                } else if (siteLatestMovies.isNotEmpty()) {
-                    movies = siteLatestMovies
+            when (board) {
+                "站内最新" -> {
+                    if (siteLatestMovies.isNotEmpty()) movies = siteLatestMovies
+                }
+                "真4K超清" -> {
+                    val uhd = repo.loadOpenUhdMovies()
+                    if (uhd.isNotEmpty()) {
+                        movies = uhd
+                        PosterImageLoader.prefetch(context, uhd.map { it.posterUrl }, maxCount = 24)
+                    }
+                }
+                else -> {
+                    val douban = repo.loadDoubanHot(board)
+                    if (douban.isNotEmpty()) {
+                        movies = douban
+                        PosterImageLoader.prefetch(context, douban.map { it.posterUrl }, maxCount = 24)
+                    } else if (siteLatestMovies.isNotEmpty()) {
+                        movies = siteLatestMovies
+                    }
                 }
             }
         }
@@ -298,9 +308,16 @@ fun TvAppShell(
         selectedYear = "全部年份"
         libraryPage = 1
 
-        // 1) 豆瓣热门榜独立并发出发（~0.4s 极速出首页海报）
+        // 1) 豆瓣热门榜 / 真4K超清 独立并发出发（~0.4s 极速出首页海报）
         scope.launch {
-            if (homeBoard != "站内最新") {
+            if (homeBoard == "真4K超清") {
+                val uhd = repo.loadOpenUhdMovies()
+                if (uhd.isNotEmpty()) {
+                    movies = uhd
+                    PosterImageLoader.prefetch(context, uhd.map { it.posterUrl }, maxCount = 18)
+                    onHomeReady()
+                }
+            } else if (homeBoard != "站内最新") {
                 val doubanHot = repo.loadDoubanHot(homeBoard)
                 if (doubanHot.isNotEmpty()) {
                     movies = doubanHot
@@ -639,6 +656,18 @@ fun TvAppShell(
                         selectedSubCategory = null
                         activeGroupSubIds = subIds
                         libraryLoadJob?.cancel()
+                        if (group == "4K超清") {
+                            libraryLoadJob = scope.launch {
+                                isLoadingMore = true
+                                libraryPage = 1
+                                hasMoreLibrary = false
+                                val uhd = repo.loadOpenUhdMovies()
+                                libraryMovies = uhd
+                                PosterImageLoader.prefetch(context, uhd.map { it.posterUrl }, maxCount = 24)
+                                isLoadingMore = false
+                            }
+                            return@TvLibraryContent
+                        }
                         val instantPreview = if (group == "全部") {
                             siteLatestMovies
                         } else {
@@ -726,7 +755,7 @@ fun TvAppShell(
                         }
                     },
                     onReachBottom = {
-                        if (!isLoadingMore && hasMoreLibrary) {
+                        if (!isLoadingMore && hasMoreLibrary && selectedGroup != "4K超清") {
                             val reqGroup = selectedGroup
                             val reqSubId = selectedSubCategory?.id
                             val reqSite = activeSiteKey
@@ -1149,7 +1178,7 @@ private fun TvHomeContent(
     onPlay: (UiMovie) -> Unit,
     onResumeHistory: (UiMovie) -> Unit
 ) {
-    val boards = remember { listOf("豆瓣热门", "豆瓣热剧", "豆瓣动漫", "豆瓣综艺", "站内最新") }
+    val boards = remember { listOf("豆瓣热门", "真4K超清", "豆瓣热剧", "豆瓣动漫", "豆瓣综艺", "站内最新") }
     val hero = movies.getOrNull(focusedIndex) ?: return
     val recentContinue = remember(historyMovies) { historyMovies.take(6) }
     val heroPlayFocus = remember { FocusRequester() }
@@ -1575,7 +1604,7 @@ private fun TvLibraryContent(
         map
     }
     val topGroups = remember(grouped) {
-        listOf("全部") + grouped.filter { it.value.isNotEmpty() }.keys.toList()
+        listOf("全部", "4K超清") + grouped.filter { it.value.isNotEmpty() }.keys.toList()
     }
     val visibleSubCategories = remember(grouped, selectedGroup) {
         grouped[selectedGroup].orEmpty().filterNot { isGenericParentLabel(selectedGroup, it.name) }

@@ -146,7 +146,14 @@ fun MobileAppShell(
         libraryPage = 1
 
         scope.launch {
-            if (homeBoard != "站内最新") {
+            if (homeBoard == "真4K超清") {
+                val uhd = repo.loadOpenUhdMovies()
+                if (uhd.isNotEmpty()) {
+                    homeMovies = uhd
+                    PosterImageLoader.prefetch(context, uhd.map { it.posterUrl }, maxCount = 15)
+                    onHomeReady()
+                }
+            } else if (homeBoard != "站内最新") {
                 val douban = repo.loadDoubanHot(homeBoard)
                 if (douban.isNotEmpty()) {
                     homeMovies = douban
@@ -185,12 +192,19 @@ fun MobileAppShell(
     fun switchHomeBoard(board: String) {
         homeBoard = board
         scope.launch {
-            if (board == "站内最新") {
-                if (siteLatestMovies.isNotEmpty()) homeMovies = siteLatestMovies
-            } else {
-                val douban = repo.loadDoubanHot(board)
-                if (douban.isNotEmpty()) homeMovies = douban
-                else if (siteLatestMovies.isNotEmpty()) homeMovies = siteLatestMovies
+            when (board) {
+                "站内最新" -> {
+                    if (siteLatestMovies.isNotEmpty()) homeMovies = siteLatestMovies
+                }
+                "真4K超清" -> {
+                    val uhd = repo.loadOpenUhdMovies()
+                    if (uhd.isNotEmpty()) homeMovies = uhd
+                }
+                else -> {
+                    val douban = repo.loadDoubanHot(board)
+                    if (douban.isNotEmpty()) homeMovies = douban
+                    else if (siteLatestMovies.isNotEmpty()) homeMovies = siteLatestMovies
+                }
             }
         }
     }
@@ -337,6 +351,11 @@ fun MobileAppShell(
                                 scope.launch {
                                     isLoadingMore = true
                                     libraryPage = 1
+                                    if (grp == "4K超清") {
+                                        libraryMovies = repo.loadOpenUhdMovies()
+                                        isLoadingMore = false
+                                        return@launch
+                                    }
                                     val result = if (grp == "全部") {
                                         siteLatestMovies.ifEmpty { repo.loadHomeFeed(pages = 2) }
                                     } else {
@@ -370,7 +389,7 @@ fun MobileAppShell(
                             },
                             onSelectYear = { selectedYear = it },
                             onLoadMore = {
-                                if (!isLoadingMore) {
+                                if (!isLoadingMore && selectedGroup != "4K超清") {
                                     scope.launch {
                                         isLoadingMore = true
                                         val next = libraryPage + 1
@@ -566,7 +585,7 @@ private fun MobileHomeContent(
     onQuickPlay: (UiMovie) -> Unit,
     onResumeHistory: (UiMovie) -> Unit
 ) {
-    val boards = remember { listOf("豆瓣热门", "豆瓣热剧", "豆瓣动漫", "豆瓣综艺", "站内最新") }
+    val boards = remember { listOf("豆瓣热门", "真4K超清", "豆瓣热剧", "豆瓣动漫", "豆瓣综艺", "站内最新") }
     val recentContinue = remember(historyMovies) { historyMovies.take(6) }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize().padding(top = 10.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -808,7 +827,7 @@ private fun MobileLibraryContent(
     }
     val majorGroups = remember(categories) {
         val available = categories.filter { it.id != null }.map { mobileGroupForCategory(it.name) }.toSet()
-        listOf("全部") + listOf("电影", "剧集", "综艺", "动漫", "纪录片", "短剧").filter { it in available }
+        listOf("全部", "4K超清") + listOf("电影", "剧集", "综艺", "动漫", "纪录片", "短剧").filter { it in available }
     }
     val years = remember { listOf("全部年份", "2026", "2025", "2024", "2023", "更早") }
     var showSitePicker by remember { mutableStateOf(false) }

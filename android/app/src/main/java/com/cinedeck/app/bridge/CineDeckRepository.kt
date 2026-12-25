@@ -110,6 +110,8 @@ class CineDeckRepository(private val appContext: Context) {
     private val crossSiteLinesCache = ConcurrentHashMap<String, List<UiPlayLine>>()
     private val doubanCache = ConcurrentHashMap<String, List<UiMovie>>()
     private var cachedCategories: List<UiCategory>? = null
+    @Volatile
+    private var cachedOpenUhdMovies: List<UiMovie>? = null
 
     init {
         engine?.let { eng ->
@@ -433,6 +435,15 @@ class CineDeckRepository(private val appContext: Context) {
         if (movie.preloadedLines.isNotEmpty()) {
             return@withContext UiMovieDetail(description = movie.description, lines = movie.preloadedLines)
         }
+        if (movie.siteKey == "open_uhd") {
+            val found = loadOpenUhdMovies().firstOrNull { it.id == movie.id || it.title == movie.title }
+            if (found != null && found.preloadedLines.isNotEmpty()) {
+                return@withContext UiMovieDetail(
+                    description = found.description.ifBlank { movie.description },
+                    lines = found.preloadedLines
+                )
+            }
+        }
         val key = "${movie.siteKey}_${movie.id}"
         detailCache[key]?.let { return@withContext it }
         val eng = engine
@@ -469,6 +480,12 @@ class CineDeckRepository(private val appContext: Context) {
         }
         if (movie.preloadedLines.isNotEmpty()) {
             return@withContext movie.preloadedLines
+        }
+        if (movie.siteKey == "open_uhd") {
+            val found = loadOpenUhdMovies().firstOrNull { it.id == movie.id || it.title == movie.title }
+            if (found != null && found.preloadedLines.isNotEmpty()) {
+                return@withContext found.preloadedLines
+            }
         }
         detailCache["${movie.siteKey}_${movie.id}"]?.lines?.takeIf { it.isNotEmpty() }?.let {
             return@withContext it
@@ -518,6 +535,8 @@ class CineDeckRepository(private val appContext: Context) {
             val labeledName = if (line.name.contains("·")) line.name else "${movie.siteName} · ${line.name}"
             line.copy(name = labeledName)
         }
+
+        if (movie.siteKey == "open_uhd") return@withContext taggedBase
 
         val eng = engine ?: return@withContext taggedBase
         val cleanTitle = movie.title.trim()
@@ -891,6 +910,7 @@ class CineDeckRepository(private val appContext: Context) {
                 detailCache.clear()
                 crossSiteLinesCache.clear()
                 cachedCategories = null
+                runCatching { loadOpenUhdMovies(forceCloud = force) }
                 return@withContext Result.success(count)
             }
         }
@@ -898,6 +918,118 @@ class CineDeckRepository(private val appContext: Context) {
             return@withContext Result.success(localCount)
         }
         Result.failure(IllegalStateException("云端片源同步暂不可用，继续使用本地内置片源"))
+    }
+
+    /**
+     * 加载真 2K/4K 开源超清专区（内置 42 部真 2K/4K 影片，支持云端增量刷新）：
+     * - 优先返回内存缓存或本地缓存/assets 内置 `open_uhd_vod.json`，秒开不卡顿
+     * - `forceCloud = true` 或触发云端同步时自动从 GitHub 镜像更新
+     */
+    suspend fun loadOpenUhdMovies(forceCloud: Boolean = false): List<UiMovie> = withContext(Dispatchers.IO) {
+        if (!forceCloud) {
+            cachedOpenUhdMovies?.takeIf { it.isNotEmpty() }?.let { return@withContext it }
+        }
+        val localFile = File(appContext.filesDir, "open_uhd_vod.json")
+        if (forceCloud) {
+            val urls = listOf(
+                "https://gh-proxy.com/https://raw.githubusercontent.com/sktk55526-del/PrismCine/main/sources/open_uhd_vod.json",
+                "https://raw.githubusercontent.com/sktk55526-del/PrismCine/main/sources/open_uhd_vod.json",
+                "https://cdn.jsdelivr.net/gh/sktk55526-del/PrismCine@main/sources/open_uhd_vod.json"
+            )
+            for (url in urls) {
+                val raw = runCatching {
+                    val req = Request.Builder()
+                        .url(url)
+                        .header("User-Agent", "PrismCine/1.0")
+                        .build()
+                    doubanClient.newCall(req).execute().use { resp ->
+                        if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+                    }
+                }.getOrDefault("")
+                if (raw.contains("\"list\"") && raw.contains("\"vod_play_url\"")) {
+                    val parsed = parseOpenUhdJson(raw)
+                    if (parsed.isNotEmpty()) {
+                        runCatching { localFile.writeText(raw, Charsets.UTF_8) }
+                        cachedOpenUhdMovies = parsed
+                        return@withContext parsed
+                    }
+                }
+            }
+        }
+
+        if (localFile.exists()) {
+            val parsed = runCatching { parseOpenUhdJson(localFile.readText(Charsets.UTF_8)) }.getOrDefault(emptyList())
+            if (parsed.isNotEmpty()) {
+                cachedOpenUhdMovies = parsed
+                return@withContext parsed
+            }
+        }
+
+        val bundledRaw = runCatching {
+            appContext.assets.open("open_uhd_vod.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        }.getOrDefault("")
+        val parsed = parseOpenUhdJson(bundledRaw)
+        if (parsed.isNotEmpty()) {
+            cachedOpenUhdMovies = parsed
+        }
+        parsed
+    }
+
+    private fun parseOpenUhdJson(raw: String): List<UiMovie> {
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val root = JSONObject(raw)
+            val arr = root.optJSONArray("list") ?: return@runCatching emptyList()
+            val out = ArrayList<UiMovie>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("vod_id").ifBlank { "open_uhd_$i" }
+                val title = obj.optString("vod_name").trim()
+                if (title.isBlank()) continue
+                val pic = obj.optString("vod_pic").trim()
+                val year = obj.optString("vod_year").ifBlank { "4K" }
+                val typeName = obj.optString("type_name").ifBlank { "真4K超清" }
+                val area = obj.optString("vod_area").trim()
+                val remarks = obj.optString("vod_remarks").ifBlank { "真 4K" }
+                val content = obj.optString("vod_content").trim().let {
+                    if (it.isBlank() || it == "[Unknown]") "$typeName · $area · $remarks" else it
+                }
+                val fromGroups = obj.optString("vod_play_from").split("$$$")
+                val urlGroups = obj.optString("vod_play_url").split("$$$")
+                val lines = urlGroups.mapIndexedNotNull { gIdx, group ->
+                    val lineName = fromGroups.getOrNull(gIdx)?.trim().takeUnless { it.isNullOrBlank() } ?: "4K 直链 ${gIdx + 1}"
+                    val eps = group.split("#").mapIndexedNotNull { eIdx, entry ->
+                        val trimmed = entry.trim()
+                        if (trimmed.isBlank()) return@mapIndexedNotNull null
+                        val parts = trimmed.split("$", limit = 2)
+                        val epTitle = if (parts.size == 2) parts[0].trim().ifBlank { "4K原画" } else "4K原画"
+                        val epUrl = if (parts.size == 2) parts[1].trim() else parts[0].trim()
+                        if (!epUrl.startsWith("http", ignoreCase = true)) return@mapIndexedNotNull null
+                        UiEpisode(index = eIdx + 1, title = epTitle, streamUrl = epUrl)
+                    }
+                    if (eps.isEmpty()) null else UiPlayLine(name = lineName, pingMs = null, healthy = true, episodes = eps)
+                }
+                if (lines.isEmpty()) continue
+                out.add(
+                    UiMovie(
+                        id = id,
+                        siteKey = "open_uhd",
+                        siteName = "真4K超清专区",
+                        title = title,
+                        posterUrl = pic,
+                        year = year,
+                        category = typeName,
+                        quality = remarks,
+                        pingMs = null,
+                        description = content,
+                        accentHex = palette[i % palette.size],
+                        episodeCount = lines.first().episodes.size,
+                        preloadedLines = lines
+                    )
+                )
+            }
+            out
+        }.getOrDefault(emptyList())
     }
 
     fun getLocalLanUrl(): String {

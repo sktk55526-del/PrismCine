@@ -21,8 +21,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Benchmark all sources (2-pass) and sort fastest first
-        run: python3 scripts/sort_sources_by_speed.py
+      - name: Benchmark all sources (2-pass) and keep 1080P+ only
+        run: python3 scripts/sort_sources_by_speed.py --min-height 1080
       - name: Sync live IPTV playlist (GitHub auto-discovery + HK/MO/TW + global verified)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

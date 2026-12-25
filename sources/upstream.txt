@@ -76,3 +76,28 @@ https://raw.githubusercontent.com/Yu9191/Rewrite/main/VOL.json
 https://raw.githubusercontent.com/1771245847/TvBox/master/uzys.json
 https://raw.githubusercontent.com/cms-player/vod-source/main/source.json
 https://raw.githubusercontent.com/1771245847/TvBox/master/catbox.json
+
+# === 7. 2026-12 新增高频维护 GitHub 直连源仓库 ===
+https://raw.githubusercontent.com/WDXwang/maccms-source-checker/main/output/tvbox.json
+https://raw.githubusercontent.com/WDXwang/maccms-source-checker/main/output/libretv_apis.json
+https://raw.githubusercontent.com/lubin776/tvbox-api-backup/main/cjlist.txt
+https://raw.githubusercontent.com/heardic/MoonTV-config/main/config.json
+https://raw.githubusercontent.com/niubihu1/tvbox/main/1.json
+
+# === 8. 2026-12 深度挖掘活跃 MacCMS/LibreTV/TVBox 监控与聚合大仓 ===
+https://raw.githubusercontent.com/greatyingzi/cms-source-health/main/sources.json
+https://raw.githubusercontent.com/loonature/TVbox-Configs/main/api/healthy.json
+https://raw.githubusercontent.com/ShanguiL/tvbox-multi/main/tvbox-video.json
+https://raw.githubusercontent.com/looomix/TVbox-Configs/main/api/tvbox.json
+https://raw.githubusercontent.com/erxuw196/libretv-sources/main/libretv-sources.json
+https://raw.githubusercontent.com/leekale/libretv-sources/main/libretv-sources.json
+https://raw.githubusercontent.com/allvinhsw/tvbox-vod/main/vod_all.json
+https://raw.githubusercontent.com/loloshilele/libretv-sources/main/dist/libretv-sources.json
+https://raw.githubusercontent.com/boderline7/kvideo-config/main/dist/kvideo-merged.json
+https://raw.githubusercontent.com/ZJUCao/LibreTV-Sources/main/candidates.json
+
+# === 9. 2026-12 非 GitHub 跨平台活跃源（GitLab / 极狐 JihuLab） ===
+https://gitlab.com/asterism-group/LunaTV-config/-/raw/main/LunaTV-config.json
+https://gitlab.com/KdsTory/tvbox-config/-/raw/main/tvbox.json
+https://jihulab.com/xuzifeng/tvbox/-/raw/main/ai4k.json
+https://jihulab.com/xuzifeng/tvbox/-/raw/main/qiye.json

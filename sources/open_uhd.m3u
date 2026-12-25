@@ -1,0 +1,85 @@
+#EXTM3U
+#EXTINF:-1 tvg-logo="https://images-assets.nasa.gov/video/jsc2023m000111_Earth_in_4K_Space_Station_Expedition_67_68_Edition/jsc2023m000111_Earth_in_4K_Space_Station_Expedition_67_68_Edition~thumb.jpg" group-title="NASA 航天 4K",[4K] [NASA] Earth in 4K – Space Station Expedition 67-68 Edition
+https://images-assets.nasa.gov/video/jsc2023m000111_Earth_in_4K_Space_Station_Expedition_67_68_Edition/jsc2023m000111_Earth_in_4K_Space_Station_Expedition_67_68_Edition~orig.mp4
+#EXTINF:-1 tvg-logo="https://spectra.video/lazy-static/thumbnails/ca1b4d3f-7e69-459a-b9fc-2a47f97aa513.jpg" group-title="开源创作者",[4K] Instgram(2K_60FPS)
+https://video.hardlimit.com/static/streaming-playlists/hls/56545229-ad45-45a9-a817-a217f10f5f4e/d2d4427d-fe79-4180-951a-32c5f8d6143f-master.m3u8
+#EXTINF:-1 tvg-logo="https://archive.org/services/img/Moon362m22s4KRes" group-title="档案馆公版 2K/4K",[4K] 4K Stock Footage - Eyes  Moon  and Nature 1-20 - Free Stock footage
+https://archive.org/download/Moon362m22s4KRes/Nature%201%20-%2025s%20-%204k%20res.mp4
+#EXTINF:-1 tvg-logo="https://images-assets.nasa.gov/video/jsc2022m000172_Earth_in_4K_Expedition_65_Edition/jsc2022m000172_Earth_in_4K_Expedition_65_Edition~thumb.jpg" group-title="NASA 航天 4K",[4K] [NASA] Earth from Space in 4K – Expedition 65 Edition
+https://images-assets.nasa.gov/video/jsc2022m000172_Earth_in_4K_Expedition_65_Edition/jsc2022m000172_Earth_in_4K_Expedition_65_Edition~orig.mp4
+#EXTINF:-1 tvg-logo="https://archive.org/services/img/martinez_stockfootage" group-title="档案馆公版 2K/4K",[4K] 2K and 4K - Free Stock Footage
+https://archive.org/download/martinez_stockfootage/Light%20Bulb%205%20-%2023s%20-%204k%20res.mp4
+#EXTINF:-1 tvg-logo="https://archive.org/services/img/Ink224kRes" group-title="档案馆公版 2K/4K",[4K] Ink Bleed - 4k Res - Free Stock Footage
+https://archive.org/download/Ink224kRes/Ink%203%20-%204k%20res.mp4
+#EXTINF:-1 tvg-logo="https://images-assets.nasa.gov/video/GSFC_20141118_M20220_BennuLetterbox_h264/GSFC_20141118_M20220_BennuLetterbox_h264~medium.jpg" group-title="NASA 航天 4K",[4K] [NASA] Bennu's Journey - Letterbox
+https://images-assets.nasa.gov/video/GSFC_20141118_M20220_BennuLetterbox_h264/GSFC_20141118_M20220_BennuLetterbox_h264~orig.mp4
+#EXTINF:-1 tvg-logo="https://studio.blender.org/media/cache/92/29/9229a08702bb1f43a512a22ff2f7a0b0.jpg" group-title="科技与纪录片",[4K] Apple 官方 4K HDR / 杜比全景声演示片 (Becoming You)
+https://devstreaming-cdn.apple.com/videos/streaming/examples/adv_dv_atmos/main.m3u8
+#EXTINF:-1 tvg-logo="https://makertube.net/lazy-static/thumbnails/8002ec9e-d331-4963-bb63-6fb365cbd08d.jpg" group-title="科技与纪录片",[4K] Disney+ ohne HDR  4K und Cast? Dieser Patentstreit steckt dahinter
+https://peertube.heise.de/__virtual/hls/hls/c281ee28-de8d-44c2-879b-8ba9f7456344/235091b2-166d-483e-95a8-885dc51d973d-master.m3u8
+#EXTINF:-1 tvg-logo="https://makertube.net/lazy-static/thumbnails/eb37b0c8-9740-4372-86a3-12113b952e38.jpg" group-title="科技与纪录片",[4K] Phalempin descente pere noel 4K
+https://peertube-org.s3.de.io.cloud.ovh.net/streaming-playlists/hls/17a5b508-26a7-410c-a11d-1c94dd7b0669/cfc5990b-0d13-4406-8613-632ca6e36df8-master.m3u8
+#EXTINF:-1 tvg-logo="https://makertube.net/lazy-static/thumbnails/ef017fb2-cd5d-4740-aee4-261658065213.jpg" group-title="科技与纪录片",[4K] SiJeVousDisShowdownUniverselV2-4K
+https://peertube.gd-events.fr/static/streaming-playlists/hls/42a757f7-f93b-481f-92b5-1012cc627067/a3fadde1-af1f-4cfa-ba17-7be029414fd6-master.m3u8
+#EXTINF:-1 tvg-logo="https://makertube.net/lazy-static/thumbnails/ea5792e3-99fa-4453-b5db-c67389e97b97.jpg" group-title="科技与纪录片",[4K] TARPIN MALEFIQUE H265 4k Upscaled
+https://cdn.octos3.fr/peertube-fap/streaming-playlists/hls/f6906a63-bf6d-4d44-a5f5-56fe25cc9915/ef55e532-45c0-462f-83ae-2ad2a0023b4a-master.m3u8
+#EXTINF:-1 tvg-logo="https://makertube.net/lazy-static/thumbnails/be07a5ed-a638-4ab1-a7b6-65bc88c5f77f.jpg" group-title="科技与纪录片",[4K] Wissens-Retter-Video-4K
+https://video.lern.link/static/streaming-playlists/hls/9c9e5f7d-32c9-4d1c-9b70-7263287ef268/3cc49e27-531e-4b34-a30e-732c396081b2-master.m3u8
+#EXTINF:-1 tvg-logo="https://tube.tchncs.de/lazy-static/thumbnails/4c0a0ed4-0372-4aff-b890-89cc03b0341e.jpg" group-title="开源创作者",[4K] 22 - Falk Sippach
+https://media.tube.tchncs.de/streaming-playlists/hls/9dc4f1a5-8312-4ce1-aece-6d65564a867d/386c123a-75ad-48e2-8743-2ed6f6b33b80-master.m3u8
+#EXTINF:-1 tvg-logo="https://tube.tchncs.de/lazy-static/thumbnails/4e99291d-87f9-4a5f-ab8c-aee854883625.jpg" group-title="开源创作者",[4K] 23 - Tom Asel
+https://media.tube.tchncs.de/streaming-playlists/hls/091c065c-1230-41aa-a8a2-1c01361c950a/fd08dc06-e11d-495c-9a03-4ab27b6627ea-master.m3u8
+#EXTINF:-1 tvg-logo="https://spectra.video/lazy-static/thumbnails/46ad4add-6d07-4958-a432-528e83c57e24.jpg" group-title="开源创作者",[4K] 3dclive-ai-intro-4k
+https://media.makertube.net/streaming-playlists/hls/fc17ed64-9673-427b-a250-e23fceacb4e2/58c6f3a7-4340-40e8-adde-2105559f1f93-master.m3u8
+#EXTINF:-1 tvg-logo="https://tube.tchncs.de/lazy-static/thumbnails/767f88d8-d566-4898-9735-60099d0d4b5c.jpg" group-title="开源创作者",[4K] Achievement Guide - Titanfall 2 - Alle Pilotenhelme ('In jedem Winkel')
+https://media.tube.tchncs.de/streaming-playlists/hls/d960ae36-3c3a-4e00-a743-0d1b051bda15/e0c444a0-96a1-463e-8642-86b0853269f9-master.m3u8
+#EXTINF:-1 tvg-logo="https://peertube.tv/lazy-static/thumbnails/bc99a1ee-5092-4aaf-8b1b-6d2aed009ad9.jpg" group-title="开源创作者",[4K] Amsterdam Moments - A night ride through Westerpark
+https://spectra-prod.us-east-1.linodeobjects.com/streaming-playlistshls/3b84466d-5f85-4879-8d72-9dd1dd7a9af5/e2fa92d8-f776-45b3-8f52-b8d86171fc9e-master.m3u8
+#EXTINF:-1 tvg-logo="https://peertube.tv/lazy-static/thumbnails/75903b75-ace7-4ea6-9728-3f8b66719af2.jpg" group-title="开源创作者",[4K] Book Haul - April 2026
+https://spectra-prod.us-east-1.linodeobjects.com/streaming-playlistshls/45052cf6-9a56-4884-8c1c-c97b5dfcc7c0/076790d6-bcff-4adc-815b-40990a8461c2-master.m3u8
+#EXTINF:-1 tvg-logo="https://spectra.video/lazy-static/thumbnails/1e85afc1-2bf0-44ac-8ef3-93fe1d71fea0.jpg" group-title="开源创作者",[4K] Demo Star Citizen with OpenTrack Neuralnet head tracking plugin (4k 30fps)(on Li
+https://media.makertube.net/streaming-playlists/hls/7d04c374-8148-4ef1-bde6-a890101d0da1/c3ad1c69-e2ca-406c-a15a-2db07cda4426-master.m3u8
+#EXTINF:-1 tvg-logo="https://peertube.tv/lazy-static/thumbnails/50cb6d45-5e04-4ff9-b376-405b5ff5e6bf.jpg" group-title="开源创作者",[4K] Drohnenflug: Frankreich Canyon 2022 - 4K
+https://media.tube.tchncs.de/streaming-playlists/hls/ef09ec9f-8b75-42d5-a6f4-a3890a7e3798/7b12bc92-50fd-49be-8640-ac1989ad0b66-master.m3u8
+#EXTINF:-1 tvg-logo="https://peertube.tv/lazy-static/thumbnails/731bd363-f664-4c8d-9e43-bb04798ba9be.jpg" group-title="开源创作者",[4K] EWSD disassembly timelapse day 1 (4k/2160p version)
+https://media.tube.tchncs.de/streaming-playlists/hls/2f73402c-739c-4704-a87f-03489528444d/7775ef71-b5fb-40ae-8533-5d0f4b026908-master.m3u8
+#EXTINF:-1 tvg-logo="https://framatube.org/lazy-static/thumbnails/2770317c-ac7b-4967-b656-d553b342fcae.jpg" group-title="开源创作者",[4K] Framasoft en 15 mn
+https://framatube.org/static/streaming-playlists/hls/1f5274dd-da75-4648-91ec-d9031c9e007c/132cfe6f-5699-45ae-b3cc-4de4021536ea-master.m3u8
+#EXTINF:-1 tvg-logo="https://spectra.video/lazy-static/thumbnails/49fdf4cb-a9ce-4770-9a4d-dad82f94ace7.jpg" group-title="开源创作者",[4K] Graham Dowdall V-EM 4 26th September 2020. Remastered sound and upscaled into 4k
+https://media.makertube.net/streaming-playlists/hls/e7dd28cb-067d-4840-a8f8-20c4b0fbc744/47b194db-35d4-41c5-8803-245cb497a87c-master.m3u8
+#EXTINF:-1 tvg-logo="https://peertube.tv/lazy-static/thumbnails/37750fcd-b3e7-4cdc-83e6-4be5861b8336.jpg" group-title="开源创作者",[4K] Hagley Hall and Class 101 DMU at Kidderminster
+https://peertube.tv/static/streaming-playlists/hls/9d51e434-5e98-4d9c-b4bb-62fd37788483/ab94582c-8d21-4aff-ad54-15e15dbb0976-master.m3u8
+#EXTINF:-1 tvg-logo="https://peertube.tv/lazy-static/thumbnails/a24f778c-9c73-438d-9ee1-0950c45d7490.jpg" group-title="开源创作者",[4K] Halo 3 - Part 01 - |English|Xbox360|4K|FPS|
+https://media.tube.tchncs.de/videos/9c783a82-c3ce-4f9d-b3a6-57b4462b3ad2-2160.mp4
+#EXTINF:-1 tvg-logo="https://peertube.tv/lazy-static/thumbnails/88de561e-5a77-4a1c-a910-1ba8562523d4.jpg" group-title="开源创作者",[4K] Halo 3 - Part 06 - |English|Xbox360|4K|FPS|
+https://media.tube.tchncs.de/videos/6c69866e-3c1c-4fe6-9735-ae167b8614ac-2160.mp4
+#EXTINF:-1 tvg-logo="https://peertube.tv/lazy-static/thumbnails/0e7b00e5-299e-4e83-9231-87033b4f5cb7.jpg" group-title="开源创作者",[4K] Historic silver mine Hallwangen 4k 25 FPS
+https://media.tube.tchncs.de/streaming-playlists/hls/af14a327-823b-4b76-87b9-8567c5b334e6/db9daf6e-19ab-4476-96b0-135688b0f31b-master.m3u8
+#EXTINF:-1 tvg-logo="https://spectra.video/lazy-static/thumbnails/839181b0-de19-4dc9-a640-36aafc35c53f.jpg" group-title="开源创作者",[4K] Historic silver mine Hallwangen 4k 25 FPS
+https://media.makertube.net/streaming-playlists/hls/0a02f380-8b09-4064-a0a8-06b0898df198/72b53a49-ba6d-4e88-9f12-0c4c128138bb-master.m3u8
+#EXTINF:-1 tvg-logo="https://tube.tchncs.de/lazy-static/thumbnails/782c95c4-174d-42d5-8732-3786becd783f.jpg" group-title="开源创作者",[4K] Jahresendlauf Athletik Waldniel 2024
+https://media.tube.tchncs.de/streaming-playlists/hls/4f7fba35-07d0-48b2-b88e-47a5a6e94432/77e798fe-b0bf-4741-bda2-45904fb3e3ef-master.m3u8
+#EXTINF:-1 tvg-logo="https://spectra.video/lazy-static/thumbnails/e3f70218-cff2-45c9-a615-a335b26bb58c.jpg" group-title="开源创作者",[4K] Moxxi takes a winter walk in the forest (4K?) - The drone is still alive I swear
+https://media.makertube.net/streaming-playlists/hls/00861c5b-e839-45d5-9da4-cb2071c2e03a/22a03dbf-f129-4ecc-9204-3c6dddfa15b0-master.m3u8
+#EXTINF:-1 tvg-logo="https://peertube.tv/lazy-static/thumbnails/75a7d388-537b-4898-b8bb-77ce24074f26.jpg" group-title="开源创作者",[4K] Review: Chasing Aliens by Daniel Lavelle
+https://spectra-prod.us-east-1.linodeobjects.com/streaming-playlistshls/4c706461-630f-48d0-a342-6f23f39ba0a9/59f02de3-34c0-4747-b845-a70eef37bbac-master.m3u8
+#EXTINF:-1 tvg-logo="https://peertube.tv/lazy-static/thumbnails/99573633-1283-4c48-b431-11b6c02d00bf.jpg" group-title="开源创作者",[4K] Testflug mit dji mini 3 Pro über Oberbayern/Nachtaufnahmen - Mai 2022 (4K)
+https://media.tube.tchncs.de/streaming-playlists/hls/6f7bb283-8a02-4ef0-aad1-4f9d79baf133/78e731cf-9692-4e7e-a216-97a56177915c-master.m3u8
+#EXTINF:-1 tvg-logo="https://archive.org/services/img/NASA-Ultra-High-Definition" group-title="档案馆公版 2K/4K",[4K] NASA Ultra High Definition
+https://archive.org/download/NASA-Ultra-High-Definition/KjellMemorial_RED.mp4
+#EXTINF:-1 group-title="科技与纪录片",[2K] Creator Blog: The Mysticism in my Work
+https://media.makertube.net/streaming-playlists/hls/fa15bb13-b0a5-46c9-bfbe-96006f06c5b2/1dda69a1-620c-450a-b86f-316b5909aae1-master.m3u8
+#EXTINF:-1 tvg-logo="https://framatube.org/lazy-static/thumbnails/67bb9cc3-1b1a-442a-a127-b43af1e81ffb.jpg" group-title="开源创作者",[2K] Mr Clean Commercial | 4K
+https://media.tube.tchncs.de/streaming-playlists/hls/87115a6d-b024-49cc-ab5f-9a435383e2db/aa4941f9-8281-4ef8-a0cd-0f1dd062edc7-master.m3u8
+#EXTINF:-1 group-title="科技与纪录片",[2K] Speedpaint Video of Coreyartus Imagery's "Pine Siskin"
+https://media.makertube.net/streaming-playlists/hls/ff442294-1498-4f02-b680-925d83d3ef44/7b77f59f-9187-4c62-ba28-c9fa4037c399-master.m3u8
+#EXTINF:-1 tvg-logo="https://video.blender.org/lazy-static/thumbnails/ffd458f8-adaf-4d95-8e09-8cbef33fd9b4.jpg" group-title="开源动画电影",[2K] Charge - Blender Open Movie
+https://video.blender.org/object-storage/streaming_playlists/hls/04da454b-9893-4184-98f3-248d00625efe/0fe74282-868e-4952-af13-944d9ae6c17b-master.m3u8
+#EXTINF:-1 tvg-logo="https://framatube.org/lazy-static/thumbnails/5f4e84fb-31e1-4fdc-afac-d4eea4d6748c.jpg" group-title="开源创作者",[2K] Attack from Mars Virtual Pinball Machine with 4K/144 Hz Vpin Playfield
+https://media.tube.tchncs.de/streaming-playlists/hls/220521e1-6a96-4966-9f7f-1974f8eb2cfc/4493c362-abde-4a6a-8fc1-4652ffbdb2df-master.m3u8
+#EXTINF:-1 tvg-logo="https://durian.blender.org/wp-content/uploads/2010/06/sintel_poster.jpg" group-title="开源动画电影",[2K] 《辛特尔 / Sintel》Blender 开源奇幻动画电影
+https://cdn.bitmovin.com/content/assets/sintel/hls/playlist.m3u8
+#EXTINF:-1 tvg-logo="https://mango.blender.org/wp-content/uploads/2012/09/tears_of_steel_poster.jpg" group-title="开源动画电影",[2K] 《钢铁之泪 / Tears of Steel》Blender 开源科幻短片
+https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8
+#EXTINF:-1 tvg-logo="https://images-assets.nasa.gov/video/GSFC_20141118_M20220_BennuHalfRes83/GSFC_20141118_M20220_BennuHalfRes83~medium.jpg" group-title="NASA 航天 4K",[2K] [NASA] Bennu's Journey
+https://images-assets.nasa.gov/video/GSFC_20141118_M20220_BennuHalfRes83/GSFC_20141118_M20220_BennuHalfRes83~orig.mp4

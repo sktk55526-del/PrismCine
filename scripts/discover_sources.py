@@ -45,6 +45,10 @@ NSFW_RE = re.compile(
 MAINSTREAM_CAT_RE = re.compile(
     r"(电影|动作片|喜剧片|爱情片|科幻片|恐怖片|剧情片|战争片|连续剧|国产剧|港台剧|欧美剧|日韩剧|电视剧|综艺|纪录片)"
 )
+GENERIC_PLAY_FROM = {
+    "", "m3u8", "mp4", "hls", "ckplayer", "dplayer", "h5", "yun", "vip", "play",
+    "zuidall", "default", "line1", "line2", "hd", "sd", "4k", "1080p",
+}
 
 # 全网公开聚合订阅入口（定期补充）
 WEB_PUBLIC_FEEDS = [
@@ -233,19 +237,34 @@ def probe_vod_site(site: dict) -> dict | None:
         cls = j.get("class") or []
         if not isinstance(lst, list) or len(lst) < 3 or not isinstance(cls, list) or len(cls) < 2:
             return None
-        # 严格检查分类和片名：必须有至少 2 个主流影视分类，且分类/片单绝不允许混杂成人违规内容
+        # 严格拦截成人/违规站；主流影视大站（>= 8 个主流影视分类且不良旧分类 <= 3 个、占比 < 12%）
+        # 由 rust-core 运行期儿童锁自动隐藏旧分类，允许安全进入候选池
         cls_names = [str(c.get("type_name", "")) for c in cls if isinstance(c, dict)]
         cls_text = " ".join(cls_names)
-        if len(NSFW_RE.findall(cls_text)) >= 2:
+        bad_cls_cnt = len(NSFW_RE.findall(cls_text))
+        mainstream_cnt = sum(1 for c in cls_names if MAINSTREAM_CAT_RE.search(c))
+        if mainstream_cnt < 2:
             return None
-        if sum(1 for c in cls_names if MAINSTREAM_CAT_RE.search(c)) < 2:
+        if bad_cls_cnt >= 4 or (bad_cls_cnt >= 2 and (mainstream_cnt < 8 or bad_cls_cnt / max(len(cls_names), 1) >= 0.12)):
             return None
         sample_titles = " ".join(str(x.get("vod_name", "")) + " " + str(x.get("type_name", "")) for x in lst[:15])
-        if len(NSFW_RE.findall(sample_titles)) >= 2:
+        if len(NSFW_RE.findall(sample_titles)) >= 3:
             return None
         host = urllib.parse.urlparse(api).netloc.lower()
         key = site.get("key") or re.sub(r"[^a-z0-9]+", "_", host).strip("_")[:24]
         clean_name = re.sub(r"^[^\w\u4e00-\u9fff]+", "", name).replace("┃", "").strip() or name
+        play_froms: set[str] = set()
+        titles: set[str] = set()
+        for x in lst[:12]:
+            if not isinstance(x, dict):
+                continue
+            nt = re.sub(r"[\s\-_·:：,，。!！?？()（）\[\]【】《》]+", "", str(x.get("vod_name", "")).strip().lower())
+            if nt:
+                titles.add(nt)
+            for tok in str(x.get("vod_play_from", "")).split("$$$"):
+                tc = tok.strip().lower()
+                if tc and tc not in GENERIC_PLAY_FROM and len(tc) >= 3:
+                    play_froms.add(tc)
         return {
             "key": key,
             "name": clean_name if len(clean_name) <= 16 else clean_name[:16],
@@ -256,6 +275,8 @@ def probe_vod_site(site: dict) -> dict | None:
             "filterable": 1,
             "_ms": ms,
             "_host": host,
+            "_play_froms": play_froms,
+            "_titles": titles,
         }
     except Exception:
         return None
@@ -343,11 +364,37 @@ def main() -> int:
 
     final_sites: list[dict] = []
     seen_hosts: set[str] = set()
-    for v in verified[:80]:
+    # 同一个采集站马甲镜像在发现阶段最多保留 2 个最快备选，交给 sort_sources_by_speed.py 做实测画质决胜
+    farm_clusters: list[tuple[set[str], set[str], int]] = []
+    for v in verified:
+        if len(final_sites) >= 80:
+            break
         h = v["_host"]
-        if h not in seen_hosts:
-            seen_hosts.add(h)
-            final_sites.append({k: val for k, val in v.items() if not k.startswith("_")})
+        if h in seen_hosts:
+            continue
+        pfs = v.get("_play_froms") or set()
+        tits = v.get("_titles") or set()
+        matched_idx = -1
+        for idx, (c_pfs, c_tits, cnt) in enumerate(farm_clusters):
+            same_pf = bool(pfs and c_pfs and (pfs & c_pfs))
+            same_titles = False
+            if not same_pf and len(tits) >= 5 and len(c_tits) >= 5:
+                union = len(tits | c_tits)
+                if union > 0 and len(tits & c_tits) / union >= 0.65:
+                    same_titles = True
+            if same_pf or same_titles:
+                matched_idx = idx
+                break
+        if matched_idx >= 0:
+            c_pfs, c_tits, cnt = farm_clusters[matched_idx]
+            if cnt >= 2:
+                continue
+            farm_clusters[matched_idx] = (c_pfs | pfs, c_tits, cnt + 1)
+        else:
+            farm_clusters.append((set(pfs), set(tits), 1))
+
+        seen_hosts.add(h)
+        final_sites.append({k: val for k, val in v.items() if not k.startswith("_")})
 
     if len(final_sites) < 35:
         for s in existing_sites:
@@ -358,7 +405,15 @@ def main() -> int:
                 seen_hosts.add(h)
                 final_sites.append(s)
 
-    print(f"[Final Pool] Total pure API sites ready: {len(final_sites)}")
+    # 保留已通过实测的原生 Rust 网页规则源（type: 2），避免每日 API 巡检误删
+    preserved_web = [
+        s for s in existing_sites
+        if s.get("type") == 2 or isinstance(s.get("rule"), dict) or str(s.get("api", "")).startswith("webrule://")
+    ]
+    if preserved_web:
+        final_sites.extend(preserved_web)
+
+    print(f"[Final Pool] Total sites ready: {len(final_sites)} ({len(final_sites) - len(preserved_web)} API + {len(preserved_web)} Web)")
     if dry_run:
         print("[Dry Run] Skipping file writes.")
         return 0

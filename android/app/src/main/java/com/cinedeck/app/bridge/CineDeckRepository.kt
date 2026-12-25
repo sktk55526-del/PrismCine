@@ -81,6 +81,8 @@ class CineDeckRepository(private val appContext: Context) {
     private val dbFile = File(appContext.filesDir, "cinedeck.db")
     private val engine: CineDeckEngine? = runCatching {
         CineDeckEngine(dbFile.absolutePath)
+    }.onFailure { err ->
+        android.util.Log.e("CineDeckRepo", "CineDeckEngine init failed", err)
     }.getOrNull()
 
     var subscriptionUrl: String = BuildConfig.DEFAULT_SUBSCRIPTION_URL

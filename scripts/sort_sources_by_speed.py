@@ -683,14 +683,21 @@ def main() -> int:
     # 按综合画质分降序、延迟升序排列
     healthy.sort(key=lambda r: (-r.score, r.api_ms))
 
-    # 可选最低清晰度过滤（按短边判断，避免竖屏 720x1280 混充 1080P；仅当满足条件的源 >= 3 时生效）
-    if args.min_height > 0:
+    # 可选最低清晰度过滤（仅当本机有 ffprobe 且确实测出分辨率时才剔除低清源；未装 ffprobe 或未能测出分辨率的源不误杀）
+    if args.min_height > 0 and FFPROBE_BIN:
         min_short = int(args.min_height * 0.9)
-        hi = [r for r in healthy if r.is_web or r.quality.short_side >= min_short or r.quality.long_side >= int(args.min_height * 1.65)]
-        if len(hi) >= 3:
+        hi = [
+            r for r in healthy
+            if r.is_web
+            or r.quality.long_side == 0
+            or r.quality.short_side >= min_short
+            or r.quality.long_side >= int(args.min_height * 1.65)
+        ]
+        api_hi = sum(1 for r in hi if not r.is_web)
+        if api_hi >= 10:
             healthy = hi
         else:
-            print(f"[Warn] 达到 {args.min_height}p 的源仅 {len(hi)} 个，跳过强过滤以防片源清空")
+            print(f"[Warn] 达到 {args.min_height}p 的 API 源仅 {api_hi} 个，跳过强过滤以防片源清空")
 
     # 马甲镜像去重
     deduped, dropped_mirrors = dedupe_mirrors(healthy, max_mirrors=args.max_mirrors)
@@ -721,9 +728,11 @@ def main() -> int:
         print("\n[Dry Run] 仅展示体检结果，未写入任何文件。")
         return 0
 
-    # 防缩水护栏：只有在本次健康源极端偏少（< 5，可能是断网）时才保留原池，避免把死链塞回去
-    if len(deduped) < 5 and len(sites) >= 5:
-        print(f"[Guard] 本次可用源过少（{len(deduped)} < 5），疑似当前网络异常，保留原有 cinedeck.json 不覆盖。")
+    # 防缩水护栏：如果海外 CI 机房或临时断网导致 API 源大幅缩水（跌破原数量 60% 或不足 15 个），保留原池避免误删国内好源
+    orig_api = sum(1 for s in sites if not (s.get("type") == 2 or isinstance(s.get("rule"), dict)))
+    new_api = sum(1 for r in deduped if not r.is_web)
+    if (len(deduped) < 5 and len(sites) >= 5) or (orig_api >= 15 and new_api < max(10, int(orig_api * 0.6))):
+        print(f"[Guard] 本次可用 API 源过少（{new_api}/{orig_api}），疑似海外机房限流或网络异常，保留原有 cinedeck.json 不覆盖。")
         return 0
 
     final_sites: list[dict] = []

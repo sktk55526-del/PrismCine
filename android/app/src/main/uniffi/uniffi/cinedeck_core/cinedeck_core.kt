@@ -956,13 +956,13 @@ private fun uniffiCheckContractApiVersion(lib: UniffiLib) {
 
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: UniffiLib) {
-    if (lib.uniffi_cinedeck_core_checksum_method_cinedeckengine_fetch_categories() != 225.toShort()) {
+    if (lib.uniffi_cinedeck_core_checksum_method_cinedeckengine_fetch_categories() != 26135.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cinedeck_core_checksum_method_cinedeckengine_fetch_category_feed() != 23662.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cinedeck_core_checksum_method_cinedeckengine_fetch_home_feed() != 51815.toShort()) {
+    if (lib.uniffi_cinedeck_core_checksum_method_cinedeckengine_fetch_home_feed() != 33745.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cinedeck_core_checksum_method_cinedeckengine_fetch_movie_detail() != 7247.toShort()) {
@@ -989,7 +989,7 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_cinedeck_core_checksum_method_cinedeckengine_save_watch_progress() != 15638.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cinedeck_core_checksum_method_cinedeckengine_search_all() != 16309.toShort()) {
+    if (lib.uniffi_cinedeck_core_checksum_method_cinedeckengine_search_all() != 59106.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cinedeck_core_checksum_method_cinedeckengine_start_tv_push_server() != 34731.toShort()) {
@@ -1408,7 +1408,7 @@ private class JavaLangRefCleanable(
 public interface CineDeckEngineInterface {
     
     /**
-     * Fetches dynamic categories directly from the active MacCMS site (`ac=list`).
+     * Fetches dynamic categories directly from the active `MacCMS` site (`ac=list`).
      */
     fun `fetchCategories`(`siteKey`: kotlin.String?): List<CategoryItem>
     
@@ -1418,7 +1418,7 @@ public interface CineDeckEngineInterface {
     fun `fetchCategoryFeed`(`siteKey`: kotlin.String?, `categoryId`: kotlin.String?, `page`: kotlin.UInt): List<MovieSummary>
     
     /**
-     * Fetches latest movies from the fastest healthy site (or a specific site_key).
+     * Fetches latest movies from the fastest healthy site (or a specific `site_key`).
      */
     fun `fetchHomeFeed`(`siteKey`: kotlin.String?, `page`: kotlin.UInt): List<MovieSummary>
     
@@ -1448,7 +1448,7 @@ public interface CineDeckEngineInterface {
     fun `saveWatchProgress`(`item`: WatchHistoryItem)
     
     /**
-     * Searches across all enabled sites concurrently and merges results fastest-first.
+     * Searches across all enabled sites concurrently (bounded concurrency) and merges results fastest-first.
      */
     fun `searchAll`(`keyword`: kotlin.String): List<MovieSummary>
     
@@ -1552,7 +1552,7 @@ open class CineDeckEngine: Disposable, AutoCloseable, CineDeckEngineInterface {
 
     
     /**
-     * Fetches dynamic categories directly from the active MacCMS site (`ac=list`).
+     * Fetches dynamic categories directly from the active `MacCMS` site (`ac=list`).
      */
     @Throws(CoreException::class)override fun `fetchCategories`(`siteKey`: kotlin.String?): List<CategoryItem> {
             return FfiConverterSequenceTypeCategoryItem.lift(
@@ -1584,7 +1584,7 @@ open class CineDeckEngine: Disposable, AutoCloseable, CineDeckEngineInterface {
 
     
     /**
-     * Fetches latest movies from the fastest healthy site (or a specific site_key).
+     * Fetches latest movies from the fastest healthy site (or a specific `site_key`).
      */
     @Throws(CoreException::class)override fun `fetchHomeFeed`(`siteKey`: kotlin.String?, `page`: kotlin.UInt): List<MovieSummary> {
             return FfiConverterSequenceTypeMovieSummary.lift(
@@ -1711,7 +1711,7 @@ open class CineDeckEngine: Disposable, AutoCloseable, CineDeckEngineInterface {
 
     
     /**
-     * Searches across all enabled sites concurrently and merges results fastest-first.
+     * Searches across all enabled sites concurrently (bounded concurrency) and merges results fastest-first.
      */
     @Throws(CoreException::class)override fun `searchAll`(`keyword`: kotlin.String): List<MovieSummary> {
             return FfiConverterSequenceTypeMovieSummary.lift(

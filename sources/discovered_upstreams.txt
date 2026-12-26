@@ -1,5 +1,4 @@
-# 自动发现的近半年活跃 GitHub 片源订阅（更新于 2026-12-26 00:22 UTC）
-https://raw.githubusercontent.com/1599304510-jpg/tvbox-config/main/tvbox.json
+# 自动发现的近半年活跃 GitHub 片源订阅（更新于 2026-12-26 23:52 UTC）
 https://raw.githubusercontent.com/520pt/qist-lunatv-config/main/LunaTV-config-all.json
 https://raw.githubusercontent.com/520pt/qist-lunatv-config/main/LunaTV-config.json
 https://raw.githubusercontent.com/520pt/qist-lunatv-config/main/tvbox-jsm.json
@@ -8,6 +7,8 @@ https://raw.githubusercontent.com/AndreFamiglietti/LunaTV-config/main/jingjian.j
 https://raw.githubusercontent.com/SikROo/movie-sources/main/all.json
 https://raw.githubusercontent.com/TreasureBoy99/LunaTV-config/main/LunaTV-config.json
 https://raw.githubusercontent.com/TreasureBoy99/LunaTV-config/main/jingjian.json
+https://raw.githubusercontent.com/Weidon1998/libretv-sources/main/tvbox-lite.json
+https://raw.githubusercontent.com/Weidon1998/libretv-sources/main/tvbox.json
 https://raw.githubusercontent.com/ancore1986/moontv-config/main/config.json
 https://raw.githubusercontent.com/ancore1986/moontv-config/main/tvbox.json
 https://raw.githubusercontent.com/hafrey1/LunaTV-config/main/LunaTV-config.json
@@ -15,6 +16,7 @@ https://raw.githubusercontent.com/hafrey1/LunaTV-config/main/jingjian.json
 https://raw.githubusercontent.com/heardic/MoonTV-config/main/MoonTV-config.json
 https://raw.githubusercontent.com/heardic/MoonTV-config/main/config.json
 https://raw.githubusercontent.com/heardic/MoonTV-config/main/jingjian.json
+https://raw.githubusercontent.com/joelee7928-dev/tvbox-android4-subscription/main/tvbox-android4.json
 https://raw.githubusercontent.com/kingiu/LunaTV-config/main/LunaTV-config.json
 https://raw.githubusercontent.com/kingiu/LunaTV-config/main/jingjian.json
 https://raw.githubusercontent.com/lixu33011/LunaTV-config/main/LunaTV-config.json
@@ -34,5 +36,3 @@ https://raw.githubusercontent.com/xandy0209/tv-config/main/LunaTV-config.json
 https://raw.githubusercontent.com/xandy0209/tv-config/main/jingjian.json
 https://raw.githubusercontent.com/ysl970/LunaTV-config/main/LunaTV-config.json
 https://raw.githubusercontent.com/ysl970/LunaTV-config/main/jingjian.json
-https://raw.githubusercontent.com/zhw350442248/tvbox-source/main/tvbox-config-full.json
-https://raw.githubusercontent.com/zhw350442248/tvbox-source/main/tvbox-config.json

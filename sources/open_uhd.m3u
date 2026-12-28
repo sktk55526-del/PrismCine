@@ -15,6 +15,8 @@ https://images-assets.nasa.gov/video/GSFC_20141118_M20220_BennuLetterbox_h264/GS
 https://devstreaming-cdn.apple.com/videos/streaming/examples/adv_dv_atmos/main.m3u8
 #EXTINF:-1 tvg-logo="https://makertube.net/lazy-static/thumbnails/8002ec9e-d331-4963-bb63-6fb365cbd08d.jpg" group-title="科技与纪录片",[4K] Disney+ ohne HDR  4K und Cast? Dieser Patentstreit steckt dahinter
 https://peertube.heise.de/__virtual/hls/hls/c281ee28-de8d-44c2-879b-8ba9f7456344/235091b2-166d-483e-95a8-885dc51d973d-master.m3u8
+#EXTINF:-1 group-title="科技与纪录片",[4K] Koa's Xmas Prezzie from a sweet Fedi friendo 🎄 25/12/2026
+https://media.makertube.net/streaming-playlists/hls/03869412-9ef3-4bd8-bf64-51ac66bb3437/fad6b98a-da21-46d2-beb1-2e3bc587fa73-master.m3u8
 #EXTINF:-1 tvg-logo="https://makertube.net/lazy-static/thumbnails/eb37b0c8-9740-4372-86a3-12113b952e38.jpg" group-title="科技与纪录片",[4K] Phalempin descente pere noel 4K
 https://peertube-org.s3.de.io.cloud.ovh.net/streaming-playlists/hls/17a5b508-26a7-410c-a11d-1c94dd7b0669/cfc5990b-0d13-4406-8613-632ca6e36df8-master.m3u8
 #EXTINF:-1 tvg-logo="https://makertube.net/lazy-static/thumbnails/ef017fb2-cd5d-4740-aee4-261658065213.jpg" group-title="科技与纪录片",[4K] SiJeVousDisShowdownUniverselV2-4K
@@ -37,6 +39,8 @@ https://media.makertube.net/streaming-playlists/hls/7d04c374-8148-4ef1-bde6-a890
 https://media.tube.tchncs.de/streaming-playlists/hls/ef09ec9f-8b75-42d5-a6f4-a3890a7e3798/7b12bc92-50fd-49be-8640-ac1989ad0b66-master.m3u8
 #EXTINF:-1 tvg-logo="https://peertube.tv/lazy-static/thumbnails/731bd363-f664-4c8d-9e43-bb04798ba9be.jpg" group-title="开源创作者",[4K] EWSD disassembly timelapse day 1 (4k/2160p version)
 https://media.tube.tchncs.de/streaming-playlists/hls/2f73402c-739c-4704-a87f-03489528444d/7775ef71-b5fb-40ae-8533-5d0f4b026908-master.m3u8
+#EXTINF:-1 tvg-logo="https://framatube.org/lazy-static/thumbnails/2770317c-ac7b-4967-b656-d553b342fcae.jpg" group-title="开源创作者",[4K] Framasoft en 15 mn
+https://framatube.org/static/streaming-playlists/hls/1f5274dd-da75-4648-91ec-d9031c9e007c/132cfe6f-5699-45ae-b3cc-4de4021536ea-master.m3u8
 #EXTINF:-1 tvg-logo="https://spectra.video/lazy-static/thumbnails/49fdf4cb-a9ce-4770-9a4d-dad82f94ace7.jpg" group-title="开源创作者",[4K] Graham Dowdall V-EM 4 26th September 2020. Remastered sound and upscaled into 4k
 https://media.makertube.net/streaming-playlists/hls/e7dd28cb-067d-4840-a8f8-20c4b0fbc744/47b194db-35d4-41c5-8803-245cb497a87c-master.m3u8
 #EXTINF:-1 tvg-logo="https://peertube.tv/lazy-static/thumbnails/37750fcd-b3e7-4cdc-83e6-4be5861b8336.jpg" group-title="开源创作者",[4K] Hagley Hall and Class 101 DMU at Kidderminster
@@ -57,6 +61,8 @@ https://media.makertube.net/streaming-playlists/hls/00861c5b-e839-45d5-9da4-cb20
 https://spectra-prod.us-east-1.linodeobjects.com/streaming-playlistshls/4c706461-630f-48d0-a342-6f23f39ba0a9/59f02de3-34c0-4747-b845-a70eef37bbac-master.m3u8
 #EXTINF:-1 tvg-logo="https://peertube.tv/lazy-static/thumbnails/99573633-1283-4c48-b431-11b6c02d00bf.jpg" group-title="开源创作者",[4K] Testflug mit dji mini 3 Pro über Oberbayern/Nachtaufnahmen - Mai 2022 (4K)
 https://media.tube.tchncs.de/streaming-playlists/hls/6f7bb283-8a02-4ef0-aad1-4f9d79baf133/78e731cf-9692-4e7e-a216-97a56177915c-master.m3u8
+#EXTINF:-1 tvg-logo="https://spectra.video/lazy-static/thumbnails/b7ad8e09-56fe-40ce-9e54-c6b9dfa01580.jpg" group-title="开源创作者",[4K] [4K 60FPS] Dua Lipa - An Evening with Dua Lipa (Live from Royal Albert Hall) [IT
+https://spectra-prod.us-east-1.linodeobjects.com/streaming-playlistshls/6da4cf47-c6bf-4f21-a68e-0656ee3e8e61/4f08f231-0c73-46cd-b329-609e5803360d-master.m3u8
 #EXTINF:-1 tvg-logo="https://archive.org/services/img/NASA-Ultra-High-Definition" group-title="档案馆公版 2K/4K",[4K] NASA Ultra High Definition
 https://archive.org/download/NASA-Ultra-High-Definition/KjellMemorial_RED.mp4
 #EXTINF:-1 tvg-logo="https://tube.tchncs.de/lazy-static/thumbnails/3d790a74-a8f7-4862-821d-c1407aae6703.jpg" group-title="开源创作者",[2K] Mr Clean Commercial | 4K

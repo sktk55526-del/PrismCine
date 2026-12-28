@@ -55,6 +55,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cinedeck.app.BuildConfig
 import com.cinedeck.app.bridge.CineDeckRepository
+import com.cinedeck.app.bridge.CloudDriveProtocol
+import com.cinedeck.app.bridge.CloudDriveRepository
+import com.cinedeck.app.bridge.CloudMountConfig
 import com.cinedeck.app.bridge.DeviceAdaptationProfile
 import com.cinedeck.app.bridge.IptvChannel
 import com.cinedeck.app.bridge.IptvRepository
@@ -64,6 +67,7 @@ import com.cinedeck.app.bridge.UiCategory
 import com.cinedeck.app.bridge.UiEpisode
 import com.cinedeck.app.bridge.UiMovie
 import com.cinedeck.app.bridge.UiPlayLine
+import com.cinedeck.app.ui.cloud.TvCloudDriveContent
 import com.cinedeck.app.ui.theme.CineDeckColors
 import com.cinedeck.app.ui.theme.CinePosterImage
 import com.cinedeck.app.ui.theme.KodakSprocketStrip
@@ -82,6 +86,7 @@ enum class TvTab(val label: String) {
     Home("首页"),
     Library("片库"),
     Live("直播"),
+    Cloud("网盘"),
     History("历史"),
     Settings("设置"),
     Search("搜索"),
@@ -246,6 +251,22 @@ fun TvAppShell(
                         iptvChannels = IptvRepository.loadChannels(cmd.url, targetPreset)
                         iptvLoading = false
                     }
+                }
+                is RemoteCommand.PushCloudMount -> {
+                    CloudDriveRepository.upsertMount(
+                        context,
+                        CloudMountConfig(
+                            id = "",
+                            name = cmd.name,
+                            baseUrl = cmd.baseUrl,
+                            protocol = CloudDriveProtocol.fromId(cmd.protocolId),
+                            username = cmd.username,
+                            password = cmd.password,
+                            rootPath = cmd.rootPath,
+                            dirPassword = cmd.dirPassword
+                        )
+                    )
+                    navState.navigateTo(TvTab.Cloud)
                 }
                 else -> Unit
             }
@@ -503,7 +524,7 @@ fun TvAppShell(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     val tabShape = RoundedCornerShape(6.dp)
-                    listOf(TvTab.Home, TvTab.Library, TvTab.Live, TvTab.Search, TvTab.History, TvTab.Settings).forEach { tab ->
+                    listOf(TvTab.Home, TvTab.Library, TvTab.Live, TvTab.Cloud, TvTab.Search, TvTab.History, TvTab.Settings).forEach { tab ->
                         val isSelected = activeTab == tab || (activeTab == TvTab.Detail && tab == TvTab.Home)
                         Box(
                             modifier = Modifier
@@ -611,6 +632,12 @@ fun TvAppShell(
                         val (liveMovie, targetEpIdx) = IptvRepository.buildLiveMovieWithBackupLines(groupChannels, idx)
                         onPlayMovie(liveMovie, targetEpIdx)
                     }
+                )
+
+                TvTab.Cloud -> TvCloudDriveContent(
+                    isPlayerOpen = isPlayerOpen,
+                    lanRemoteUrl = repo.getLanRemoteUrl(),
+                    onPlayMovie = onPlayMovie
                 )
 
                 TvTab.Library -> TvLibraryContent(

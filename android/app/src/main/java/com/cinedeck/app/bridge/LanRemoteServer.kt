@@ -17,11 +17,20 @@ sealed class RemoteCommand {
     data class PlayerAction(val action: String) : RemoteCommand() // toggle_pause, seek_fwd, seek_rew, next_ep, back
     data class PushSubscription(val url: String) : RemoteCommand()
     data class PushIptv(val url: String) : RemoteCommand()
+    data class PushCloudMount(
+        val name: String,
+        val baseUrl: String,
+        val protocolId: String,
+        val username: String,
+        val password: String,
+        val rootPath: String,
+        val dirPassword: String = ""
+    ) : RemoteCommand()
 }
 
 /**
- * 借鉴 FongMi/TV 的内置局域网手机遥控器 + 手机打字搜片服务（端口 9979）：
- * - 无需 Root，同一 Wi-Fi 下手机浏览器打开 http://<电视IP>:9979 即可打字搜片、切页面、控播放器
+ * 内置局域网手机遥控器 + 手机打字搜片 + 扫码推网盘服务（端口 9979）：
+ * - 无需 Root，同一 Wi-Fi 下手机浏览器打开 http://<电视IP>:9979 即可打字搜片、切页面、控播放器、一键推送 Alist/OpenList/WebDAV 网盘配置
  */
 object LanRemoteServer {
     private const val TAG = "PrismLanRemote"
@@ -55,6 +64,22 @@ object LanRemoteServer {
         }
     }
 
+    private fun parseQuery(path: String): Map<String, String> {
+        val qs = path.substringAfter('?', "")
+        if (qs.isBlank()) return emptyMap()
+        val out = mutableMapOf<String, String>()
+        qs.split('&').forEach { pair ->
+            val idx = pair.indexOf('=')
+            if (idx > 0) {
+                val k = pair.substring(0, idx)
+                val v = runCatching { URLDecoder.decode(pair.substring(idx + 1), "UTF-8") }
+                    .getOrDefault(pair.substring(idx + 1))
+                out[k] = v
+            }
+        }
+        return out
+    }
+
     private fun handle(socket: Socket) {
         socket.use { s ->
             runCatching {
@@ -62,31 +87,57 @@ object LanRemoteServer {
                 val reader = BufferedReader(InputStreamReader(s.getInputStream()))
                 val reqLine = reader.readLine() ?: return
                 val path = reqLine.split(" ").getOrNull(1) ?: "/"
+                val params = parseQuery(path)
                 when {
                     path.startsWith("/api/search") -> {
-                        val q = URLDecoder.decode(path.substringAfter("q=", "").substringBefore("&"), "UTF-8").trim()
+                        val q = params["q"].orEmpty().trim()
                         if (q.isNotEmpty()) _commands.tryEmit(RemoteCommand.Search(q))
                         writeHttp(s, "text/plain; charset=utf-8", "已发送到电视搜索：$q")
                     }
                     path.startsWith("/api/nav") -> {
-                        val tab = path.substringAfter("tab=", "Home").substringBefore("&")
+                        val tab = params["tab"].orEmpty().ifBlank { "Home" }
                         _commands.tryEmit(RemoteCommand.Navigate(tab))
                         writeHttp(s, "text/plain; charset=utf-8", "ok")
                     }
                     path.startsWith("/api/player") -> {
-                        val act = path.substringAfter("act=", "").substringBefore("&")
+                        val act = params["act"].orEmpty()
                         if (act.isNotEmpty()) _commands.tryEmit(RemoteCommand.PlayerAction(act))
                         writeHttp(s, "text/plain; charset=utf-8", "ok")
                     }
                     path.startsWith("/api/sub") -> {
-                        val u = URLDecoder.decode(path.substringAfter("u=", "").substringBefore("&"), "UTF-8").trim()
+                        val u = params["u"].orEmpty().trim()
                         if (u.isNotEmpty()) _commands.tryEmit(RemoteCommand.PushSubscription(u))
                         writeHttp(s, "text/plain; charset=utf-8", "已推送 TVBox 订阅源到电视，正在自动刷新...")
                     }
                     path.startsWith("/api/iptv") -> {
-                        val u = URLDecoder.decode(path.substringAfter("u=", "").substringBefore("&"), "UTF-8").trim()
+                        val u = params["u"].orEmpty().trim()
                         if (u.isNotEmpty()) _commands.tryEmit(RemoteCommand.PushIptv(u))
                         writeHttp(s, "text/plain; charset=utf-8", "已推送 IPTV 直播源到电视，正在自动更新...")
+                    }
+                    path.startsWith("/api/cloud") -> {
+                        val url = params["url"].orEmpty().trim()
+                        if (url.isEmpty()) {
+                            writeHttp(s, "text/plain; charset=utf-8", "请先填写网盘服务器地址")
+                        } else {
+                            val name = params["name"].orEmpty().trim().ifBlank { url }
+                            val proto = params["proto"].orEmpty().ifBlank { "alist" }
+                            val user = params["user"].orEmpty().trim()
+                            val pwd = params["pwd"].orEmpty()
+                            val root = params["root"].orEmpty().trim().ifBlank { "/" }
+                            val dirPwd = params["dirPwd"].orEmpty()
+                            _commands.tryEmit(
+                                RemoteCommand.PushCloudMount(
+                                    name = name,
+                                    baseUrl = url,
+                                    protocolId = proto,
+                                    username = user,
+                                    password = pwd,
+                                    rootPath = root,
+                                    dirPassword = dirPwd
+                                )
+                            )
+                            writeHttp(s, "text/plain; charset=utf-8", "已推送网盘「$name」到电视并自动加载！")
+                        }
                     }
                     else -> writeHttp(s, "text/html; charset=utf-8", MOBILE_HTML)
                 }
@@ -113,15 +164,15 @@ object LanRemoteServer {
         <style>
           *{box-sizing:border-box}
           body{margin:0;padding:20px;background:#0b0f19;color:#f5f7fa;font-family:-apple-system,BlinkMacSystemFont,"Microsoft YaHei",sans-serif}
-          .card{max-width:420px;margin:0 auto 14px;padding:16px;border-radius:22px;background:#151c2c;border:1px solid rgba(125,211,252,.25)}
+          .card{max-width:420px;margin:0 auto 14px;padding:16px;border-radius:22px;background:#151c2c;border:1px solid rgba(245,158,11,.28)}
           h2{margin:0 0 12px;font-size:16px;display:flex;align-items:center;gap:8px}
           .dot{width:8px;height:8px;border-radius:50%;background:#34d399;display:inline-block}
           .row{display:flex;gap:8px;margin-bottom:10px}
-          input{flex:1;height:42px;border-radius:99px;border:1px solid rgba(255,255,255,.2);background:#0d121f;color:#fff;padding:0 16px;font-size:14px}
-          button{height:42px;border-radius:99px;border:1px solid rgba(255,255,255,.16);background:#1f293d;color:#f5f7fa;font-size:13px;padding:0 14px;cursor:pointer}
-          button.primary{background:linear-gradient(135deg,#7dd3fc,#38bdf8);color:#0b1120;font-weight:700;border:none}
+          input,select{flex:1;height:42px;border-radius:14px;border:1px solid rgba(255,255,255,.2);background:#0d121f;color:#fff;padding:0 14px;font-size:14px}
+          button{height:42px;border-radius:14px;border:1px solid rgba(255,255,255,.16);background:#1f293d;color:#f5f7fa;font-size:13px;padding:0 14px;cursor:pointer}
+          button.primary{background:linear-gradient(135deg,#fbbf24,#f59e0b);color:#0b1120;font-weight:700;border:none}
           .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-          #tip{font-size:12px;color:#7dd3fc;min-height:18px;text-align:center}
+          #tip{font-size:12px;color:#fbbf24;min-height:18px;text-align:center;margin-top:4px}
         </style>
         </head>
         <body>
@@ -133,12 +184,35 @@ object LanRemoteServer {
             </div>
             <div id="tip"></div>
           </div>
+          <div class="card" id="cloud">
+            <h2>推送 4K 网盘到电视（Alist / OpenList / WebDAV）</h2>
+            <div class="row">
+              <select id="cProto">
+                <option value="alist">Alist / OpenList</option>
+                <option value="webdav">标准 WebDAV (NAS)</option>
+              </select>
+              <input id="cName" placeholder="名称（如：我家小雅）" />
+            </div>
+            <div class="row">
+              <input id="cUrl" placeholder="服务器地址（如 http://192.168.1.10:5678）" />
+            </div>
+            <div class="row">
+              <input id="cUser" placeholder="账号（公开站留空）" />
+              <input id="cPwd" type="password" placeholder="密码 / Token" />
+            </div>
+            <div class="row">
+              <input id="cRoot" placeholder="起始路径（默认 /）" value="/" />
+              <input id="cDirPwd" type="password" placeholder="目录密码（可选）" />
+            </div>
+            <button class="primary" style="width:100%" onclick="pushCloud()">一键推送网盘到电视</button>
+          </div>
           <div class="card">
             <h2>快捷页面切换</h2>
             <div class="grid">
               <button onclick="nav('Home')">首页</button>
               <button onclick="nav('Library')">片库</button>
               <button onclick="nav('Live')">直播</button>
+              <button onclick="nav('Cloud')">网盘</button>
               <button onclick="nav('Search')">搜索</button>
               <button onclick="nav('History')">历史</button>
               <button onclick="nav('Settings')">设置</button>
@@ -152,7 +226,7 @@ object LanRemoteServer {
             </div>
             <div class="row">
               <input id="iptvUrl" placeholder="粘贴 IPTV 直播源 (.m3u / .txt)..." />
-              <button onclick="pushIptv()">推直播</button>
+              <button class="primary" onclick="pushIptv()">推直播</button>
             </div>
           </div>
           <div class="card">
@@ -171,6 +245,20 @@ object LanRemoteServer {
               const v = document.getElementById('kw').value.trim();
               if(!v) return;
               fetch('/api/search?q='+encodeURIComponent(v)).then(r=>r.text()).then(t=>tip.textContent=t);
+            }
+            function pushCloud(){
+              const url = document.getElementById('cUrl').value.trim();
+              if(!url){ tip.textContent='请先填写服务器地址'; return; }
+              const q = new URLSearchParams({
+                proto: document.getElementById('cProto').value,
+                name: document.getElementById('cName').value.trim(),
+                url: url,
+                user: document.getElementById('cUser').value.trim(),
+                pwd: document.getElementById('cPwd').value,
+                root: document.getElementById('cRoot').value.trim() || '/',
+                dirPwd: document.getElementById('cDirPwd').value
+              });
+              fetch('/api/cloud?'+q.toString()).then(r=>r.text()).then(t=>tip.textContent=t);
             }
             function pushSub(){
               const v = document.getElementById('subUrl').value.trim();

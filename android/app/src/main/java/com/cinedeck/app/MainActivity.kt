@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import com.cinedeck.app.bridge.CineDeckRepository
+import com.cinedeck.app.bridge.CloudDriveRepository
 import com.cinedeck.app.bridge.LanRemoteServer
 import com.cinedeck.app.bridge.TvDeviceProfiler
 import com.cinedeck.app.bridge.UiMovie
@@ -112,7 +113,8 @@ class MainActivity : ComponentActivity() {
                 val playing = playingMovie
                 val onPlay: (UiMovie, Int) -> Unit = { movie, ep ->
                     scope.launch {
-                        if (movie.siteKey != "iptv") repo.recordPlayStart(movie, ep)
+                        val isSpecial = movie.siteKey == "iptv" || movie.siteKey.startsWith("cloud_")
+                        if (!isSpecial) repo.recordPlayStart(movie, ep)
                         activeLines = repo.loadPlayLines(movie)
                         playingMovie = movie to ep
                     }
@@ -143,11 +145,32 @@ class MainActivity : ComponentActivity() {
 
                 if (playing != null) {
                     val isLive = playing.first.siteKey == "iptv"
-                    val initialPos = if (isLive) 0L else repo.getSavedProgressSec(playing.first, playing.second)
+                    val isCloud = playing.first.siteKey.startsWith("cloud_")
+                    val firstEpStreamUrl = activeLines.firstOrNull()?.episodes
+                        ?.find { it.index == playing.second }?.streamUrl
+                        ?: activeLines.firstOrNull()?.episodes?.getOrNull((playing.second - 1).coerceAtLeast(0))?.streamUrl
+                        ?: ""
+                    val initialPos = when {
+                        isLive -> 0L
+                        isCloud -> CloudDriveRepository.getCloudProgressSec(applicationContext, playing.first.siteKey, firstEpStreamUrl)
+                        else -> repo.getSavedProgressSec(playing.first, playing.second)
+                    }
                     val seriesIntro = if (isLive) 0L else repo.getSeriesSkipIntro(playing.first.title)
                     val seriesOutro = if (isLive) 0L else repo.getSeriesSkipOutro(playing.first.title)
-                    val crossLoader: (suspend () -> List<UiPlayLine>)? = if (isLive) null else {
+                    val crossLoader: (suspend () -> List<UiPlayLine>)? = if (isLive || isCloud) null else {
                         { repo.loadCrossSiteLines(playing.first, activeLines) }
+                    }
+                    val saveProgressCallback: (Int, Long, Long) -> Unit = { ep, pos, dur ->
+                        tvNavState.selectedEpisode = ep
+                        if (isCloud) {
+                            val epUrl = activeLines.firstOrNull()?.episodes
+                                ?.find { it.index == ep }?.streamUrl
+                                ?: activeLines.firstOrNull()?.episodes?.getOrNull((ep - 1).coerceAtLeast(0))?.streamUrl
+                                ?: firstEpStreamUrl
+                            CloudDriveRepository.saveCloudProgress(applicationContext, playing.first.siteKey, epUrl, pos, dur)
+                        } else {
+                            repo.saveWatchProgress(playing.first, ep, pos, dur)
+                        }
                     }
                     if (repo.useExoPlayer && !forceIjkForSession) {
                         ExoPlayerScreen(
@@ -163,10 +186,7 @@ class MainActivity : ComponentActivity() {
                             seriesSkipOutroSec = seriesOutro,
                             onSaveSeriesSkipIntro = { sec -> repo.setSeriesSkipIntro(playing.first.title, sec) },
                             onSaveSeriesSkipOutro = { secFromEnd -> repo.setSeriesSkipOutro(playing.first.title, secFromEnd) },
-                            onSaveProgress = { ep, pos, dur ->
-                                tvNavState.selectedEpisode = ep
-                                repo.saveWatchProgress(playing.first, ep, pos, dur)
-                            },
+                            onSaveProgress = saveProgressCallback,
                             onLoadCrossSiteLines = crossLoader,
                             onFallbackToIjk = { forceIjkForSession = true },
                             onBack = { playingMovie = null }
@@ -184,10 +204,7 @@ class MainActivity : ComponentActivity() {
                             seriesSkipOutroSec = seriesOutro,
                             onSaveSeriesSkipIntro = { sec -> repo.setSeriesSkipIntro(playing.first.title, sec) },
                             onSaveSeriesSkipOutro = { secFromEnd -> repo.setSeriesSkipOutro(playing.first.title, secFromEnd) },
-                            onSaveProgress = { ep, pos, dur ->
-                                tvNavState.selectedEpisode = ep
-                                repo.saveWatchProgress(playing.first, ep, pos, dur)
-                            },
+                            onSaveProgress = saveProgressCallback,
                             onLoadCrossSiteLines = crossLoader,
                             onBack = { playingMovie = null }
                         )

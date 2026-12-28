@@ -82,6 +82,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.cinedeck.app.bridge.CloudDriveRepository
 import com.cinedeck.app.bridge.DeviceAdaptationProfile
 import com.cinedeck.app.bridge.IptvRepository
 import com.cinedeck.app.bridge.LanRemoteServer
@@ -201,6 +202,7 @@ fun ExoPlayerScreen(
     var danmakuItems by remember(movie.id, currentEpIdx) { mutableStateOf<List<DanmakuItem>>(emptyList()) }
     var customSubUrl by remember { mutableStateOf("") }
     var activeSubtitleUrl by remember(movie.id, currentEpIdx) { mutableStateOf<String?>(null) }
+    var autoCloudSubtitleUrl by remember(movie.id, currentEpIdx) { mutableStateOf<String?>(null) }
     var showSourceDrawer by remember { mutableStateOf(false) }
     var showEpisodeDrawer by remember { mutableStateOf(false) }
     var showToolsDrawer by remember { mutableStateOf(false) }
@@ -288,13 +290,18 @@ fun ExoPlayerScreen(
         ?: currentLine?.episodes?.getOrNull((currentEpIdx - 1).coerceAtLeast(0))
         ?: currentLine?.episodes?.firstOrNull()
     val rawStreamUrl = currentEpisode?.streamUrl?.trim().orEmpty()
+    val needsAsyncResolve = WebStreamSniffer.isSniffUrl(rawStreamUrl) || CloudDriveRepository.isCloudStreamUrl(rawStreamUrl)
     var resolvedRawUrl by remember(rawStreamUrl) {
-        mutableStateOf(if (WebStreamSniffer.isSniffUrl(rawStreamUrl)) "" else rawStreamUrl)
+        mutableStateOf(if (needsAsyncResolve) "" else rawStreamUrl)
     }
     var isSniffing by remember(rawStreamUrl) {
-        mutableStateOf(WebStreamSniffer.isSniffUrl(rawStreamUrl))
+        mutableStateOf(needsAsyncResolve)
     }
     LaunchedEffect(rawStreamUrl) {
+        if (activeSubtitleUrl == autoCloudSubtitleUrl) {
+            activeSubtitleUrl = null
+            autoCloudSubtitleUrl = null
+        }
         if (WebStreamSniffer.isSniffUrl(rawStreamUrl)) {
             isSniffing = true
             isBuffering = true
@@ -308,6 +315,23 @@ fun ExoPlayerScreen(
                 isBuffering = false
                 toastMessage = "高清流嗅探超时，请切换线路重试"
             }
+        } else if (CloudDriveRepository.isCloudStreamUrl(rawStreamUrl)) {
+            isSniffing = true
+            isBuffering = true
+            toastMessage = "正在获取网盘原画直链…"
+            val cloudRes = CloudDriveRepository.resolveCloudStream(context, rawStreamUrl)
+            isSniffing = false
+            if (cloudRes != null && cloudRes.playableRawUrl.isNotBlank()) {
+                resolvedRawUrl = cloudRes.playableRawUrl
+                if (!cloudRes.subtitleUrl.isNullOrBlank() && activeSubtitleUrl.isNullOrBlank()) {
+                    activeSubtitleUrl = cloudRes.subtitleUrl
+                    autoCloudSubtitleUrl = cloudRes.subtitleUrl
+                }
+            } else {
+                resolvedRawUrl = ""
+                isBuffering = false
+                toastMessage = "网盘直链获取失败，请检查 Alist 服务或 Token"
+            }
         } else {
             isSniffing = false
             resolvedRawUrl = rawStreamUrl
@@ -317,15 +341,29 @@ fun ExoPlayerScreen(
         val parts = resolvedRawUrl.split("|")
         val cleanUrl = parts.firstOrNull()?.trim().orEmpty()
         val hdrs = mutableMapOf<String, String>()
+        var inlineSub: String? = null
         parts.drop(1).forEach { seg ->
             val idx = seg.indexOf('=')
             if (idx > 0) {
                 val k = seg.substring(0, idx).trim()
                 val v = seg.substring(idx + 1).trim()
-                if (k.isNotEmpty() && v.isNotEmpty()) hdrs[k] = v
+                if (k.equals("Subtitle", ignoreCase = true)) {
+                    if (v.isNotEmpty()) inlineSub = v
+                } else if (k.equals("CloudPath", ignoreCase = true)) {
+                    // Metadata token used for cloud drive resume tracking, not an HTTP header
+                } else if (k.isNotEmpty() && v.isNotEmpty()) {
+                    hdrs[k] = v
+                }
             }
         }
-        cleanUrl to hdrs
+        Triple(cleanUrl, hdrs, inlineSub)
+    }
+    LaunchedEffect(parsedStreamParts.third) {
+        val sub = parsedStreamParts.third
+        if (!sub.isNullOrBlank() && activeSubtitleUrl.isNullOrBlank()) {
+            activeSubtitleUrl = sub
+            autoCloudSubtitleUrl = sub
+        }
     }
     val streamUrl = remember(parsedStreamParts.first, adFilterEnabled, isLive) {
         val clean = parsedStreamParts.first
@@ -400,9 +438,10 @@ fun ExoPlayerScreen(
         }
         val sub = activeSubtitleUrl?.trim()
         if (!sub.isNullOrEmpty()) {
+            val subPathOnly = sub.substringBefore('?').substringBefore('#')
             val mime = when {
-                sub.endsWith(".ass", true) || sub.endsWith(".ssa", true) -> MimeTypes.TEXT_SSA
-                sub.endsWith(".vtt", true) -> MimeTypes.TEXT_VTT
+                subPathOnly.endsWith(".ass", true) || subPathOnly.endsWith(".ssa", true) -> MimeTypes.TEXT_SSA
+                subPathOnly.endsWith(".vtt", true) -> MimeTypes.TEXT_VTT
                 else -> MimeTypes.APPLICATION_SUBRIP
             }
             val subCfg = MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub))

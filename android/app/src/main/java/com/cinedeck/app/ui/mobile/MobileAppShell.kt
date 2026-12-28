@@ -49,6 +49,7 @@ import com.cinedeck.app.bridge.UiEpisode
 import com.cinedeck.app.bridge.UiMovie
 import com.cinedeck.app.bridge.UiPlayLine
 import com.cinedeck.app.bridge.UiSiteStatus
+import com.cinedeck.app.ui.cloud.MobileCloudDriveContent
 import com.cinedeck.app.ui.theme.CineDeckColors
 import com.cinedeck.app.ui.theme.CinePosterImage
 import com.cinedeck.app.ui.theme.PosterImageLoader
@@ -61,7 +62,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 enum class MobileTab(val label: String) {
-    Home("首页"), Library("片库"), Live("直播"), Profile("我的"), Search("搜索")
+    Home("首页"), Library("片库"), Live("直播"), Cloud("网盘"), Profile("我的"), Search("搜索")
 }
 
 private fun mobileGroupForCategory(name: String): String = when {
@@ -417,6 +418,10 @@ fun MobileAppShell(
                         }
                     )
 
+                    MobileTab.Cloud -> MobileCloudDriveContent(
+                        onPlayMovie = onPlayMovie
+                    )
+
                     MobileTab.Search -> MobileSearchContent(
                         query = searchQuery,
                         onQueryChange = { searchQuery = it },
@@ -510,7 +515,7 @@ fun MobileAppShell(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    listOf(MobileTab.Home, MobileTab.Library, MobileTab.Live, MobileTab.Search, MobileTab.Profile).forEach { tab ->
+                    listOf(MobileTab.Home, MobileTab.Library, MobileTab.Live, MobileTab.Cloud, MobileTab.Search, MobileTab.Profile).forEach { tab ->
                         val selected = activeTab == tab
                         Box(
                             modifier = Modifier

@@ -63,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.cinedeck.app.bridge.CloudDriveRepository
 import com.cinedeck.app.bridge.IptvRepository
 import com.cinedeck.app.bridge.LanRemoteServer
 import com.cinedeck.app.bridge.RemoteCommand
@@ -182,11 +183,12 @@ fun IjkPlayerScreen(
         ?: currentLine?.episodes?.getOrNull((currentEpIdx - 1).coerceAtLeast(0))
         ?: currentLine?.episodes?.firstOrNull()
     val rawStreamUrl = currentEpisode?.streamUrl?.trim().orEmpty()
+    val needsAsyncResolve = WebStreamSniffer.isSniffUrl(rawStreamUrl) || CloudDriveRepository.isCloudStreamUrl(rawStreamUrl)
     var resolvedRawUrl by remember(rawStreamUrl) {
-        mutableStateOf(if (WebStreamSniffer.isSniffUrl(rawStreamUrl)) "" else rawStreamUrl)
+        mutableStateOf(if (needsAsyncResolve) "" else rawStreamUrl)
     }
     var isSniffing by remember(rawStreamUrl) {
-        mutableStateOf(WebStreamSniffer.isSniffUrl(rawStreamUrl))
+        mutableStateOf(needsAsyncResolve)
     }
     LaunchedEffect(rawStreamUrl) {
         if (WebStreamSniffer.isSniffUrl(rawStreamUrl)) {
@@ -202,6 +204,19 @@ fun IjkPlayerScreen(
                 isBuffering = false
                 toastMessage = "高清流嗅探超时，请切换线路重试"
             }
+        } else if (CloudDriveRepository.isCloudStreamUrl(rawStreamUrl)) {
+            isSniffing = true
+            isBuffering = true
+            toastMessage = "正在获取网盘原画直链…"
+            val cloudRes = CloudDriveRepository.resolveCloudStream(context, rawStreamUrl)
+            isSniffing = false
+            if (cloudRes != null && cloudRes.playableRawUrl.isNotBlank()) {
+                resolvedRawUrl = cloudRes.playableRawUrl
+            } else {
+                resolvedRawUrl = ""
+                isBuffering = false
+                toastMessage = "网盘直链获取失败，请检查 Alist 服务或 Token"
+            }
         } else {
             isSniffing = false
             resolvedRawUrl = rawStreamUrl
@@ -216,7 +231,9 @@ fun IjkPlayerScreen(
             if (idx > 0) {
                 val k = seg.substring(0, idx).trim()
                 val v = seg.substring(idx + 1).trim()
-                if (k.isNotEmpty() && v.isNotEmpty()) hdrs[k] = v
+                if (!k.equals("Subtitle", ignoreCase = true) && !k.equals("CloudPath", ignoreCase = true) && k.isNotEmpty() && v.isNotEmpty()) {
+                    hdrs[k] = v
+                }
             }
         }
         cleanUrl to hdrs

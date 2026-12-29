@@ -62,6 +62,24 @@ private enum class CloudHubMode(val label: String) {
     ALIST_WEBDAV("Alist / WebDAV 挂载")
 }
 
+/**
+ * Alist / WebDAV 浏览保活状态：切换「全网盘搜 4K / Alist」子页签时保留当前目录、列表、搜索词与滚动记忆，不重置回根目录。
+ */
+private class AlistSessionState {
+    var initializedMountKey by mutableStateOf("")
+    var activeMountId by mutableStateOf("")
+    var currentPath by mutableStateOf("/")
+    var entries by mutableStateOf<List<CloudDriveEntry>>(emptyList())
+    var currentPage by mutableIntStateOf(1)
+    var hasMore by mutableStateOf(false)
+    var totalCount by mutableIntStateOf(0)
+    var latencyMs by mutableIntStateOf(0)
+    var showSearchBar by mutableStateOf(false)
+    var searchKeyword by mutableStateOf("")
+    var inSearchMode by mutableStateOf(false)
+    val folderNavMemory = mutableStateMapOf<String, Pair<Int, String>>()
+}
+
 @Composable
 fun TvCloudDriveContent(
     isPlayerOpen: Boolean = false,
@@ -78,11 +96,12 @@ fun TvCloudDriveContent(
 
 @Composable
 fun MobileCloudDriveContent(
+    isPlayerOpen: Boolean = false,
     onPlayMovie: (UiMovie, Int) -> Unit
 ) {
     CloudHubContainer(
         isTv = false,
-        isPlayerOpen = false,
+        isPlayerOpen = isPlayerOpen,
         lanRemoteUrl = "",
         onPlayMovie = onPlayMovie
     )
@@ -97,6 +116,7 @@ private fun CloudHubContainer(
 ) {
     var mode by remember { mutableStateOf(CloudHubMode.PAN_4K) }
     val panSessionState = remember { PanSearchSessionState() }
+    val alistSessionState = remember { AlistSessionState() }
 
     LaunchedEffect(Unit) {
         LanRemoteServer.commands.collect { cmd ->
@@ -155,6 +175,7 @@ private fun CloudHubContainer(
                     isTv = isTv,
                     isPlayerOpen = isPlayerOpen,
                     lanRemoteUrl = lanRemoteUrl,
+                    sessionState = alistSessionState,
                     onPlayMovie = onPlayMovie
                 )
             }
@@ -167,39 +188,117 @@ private fun CloudDriveBrowserBody(
     isTv: Boolean,
     isPlayerOpen: Boolean,
     lanRemoteUrl: String,
+    sessionState: AlistSessionState,
     onPlayMovie: (UiMovie, Int) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var mounts by remember { mutableStateOf(CloudDriveRepository.loadMounts(context)) }
-    var activeMountId by remember {
-        mutableStateOf(
-            CloudDriveRepository.getActiveMountId(context)
+    var activeMountId by remember(sessionState) {
+        if (sessionState.activeMountId.isBlank() || mounts.none { it.id == sessionState.activeMountId }) {
+            sessionState.activeMountId = CloudDriveRepository.getActiveMountId(context)
                 ?.takeIf { id -> mounts.any { it.id == id } }
                 ?: mounts.firstOrNull()?.id.orEmpty()
-        )
+        }
+        object : MutableState<String> {
+            override var value: String
+                get() = sessionState.activeMountId
+                set(v) { sessionState.activeMountId = v }
+            override fun component1() = value
+            override fun component2(): (String) -> Unit = { value = it }
+        }
     }
     val activeMount = remember(mounts, activeMountId) {
         mounts.firstOrNull { it.id == activeMountId } ?: mounts.first()
     }
 
-    var currentPath by remember(activeMount.id) {
-        mutableStateOf(CloudDriveRepository.normalizePath(activeMount.rootPath))
+    var currentPath by remember(sessionState) {
+        object : MutableState<String> {
+            override var value: String
+                get() = sessionState.currentPath
+                set(v) { sessionState.currentPath = v }
+            override fun component1() = value
+            override fun component2(): (String) -> Unit = { value = it }
+        }
     }
-    var entries by remember { mutableStateOf<List<CloudDriveEntry>>(emptyList()) }
+    var entries by remember(sessionState) {
+        object : MutableState<List<CloudDriveEntry>> {
+            override var value: List<CloudDriveEntry>
+                get() = sessionState.entries
+                set(v) { sessionState.entries = v }
+            override fun component1() = value
+            override fun component2(): (List<CloudDriveEntry>) -> Unit = { value = it }
+        }
+    }
     var isLoading by remember { mutableStateOf(false) }
     var isLoadingMore by remember { mutableStateOf(false) }
-    var currentPage by remember { mutableIntStateOf(1) }
-    var hasMore by remember { mutableStateOf(false) }
-    var totalCount by remember { mutableIntStateOf(0) }
+    var currentPage by remember(sessionState) {
+        object : MutableState<Int> {
+            override var value: Int
+                get() = sessionState.currentPage
+                set(v) { sessionState.currentPage = v }
+            override fun component1() = value
+            override fun component2(): (Int) -> Unit = { value = it }
+        }
+    }
+    var hasMore by remember(sessionState) {
+        object : MutableState<Boolean> {
+            override var value: Boolean
+                get() = sessionState.hasMore
+                set(v) { sessionState.hasMore = v }
+            override fun component1() = value
+            override fun component2(): (Boolean) -> Unit = { value = it }
+        }
+    }
+    var totalCount by remember(sessionState) {
+        object : MutableState<Int> {
+            override var value: Int
+                get() = sessionState.totalCount
+                set(v) { sessionState.totalCount = v }
+            override fun component1() = value
+            override fun component2(): (Int) -> Unit = { value = it }
+        }
+    }
     var errorMsg by remember { mutableStateOf<String?>(null) }
-    var latencyMs by remember { mutableIntStateOf(0) }
+    var latencyMs by remember(sessionState) {
+        object : MutableState<Int> {
+            override var value: Int
+                get() = sessionState.latencyMs
+                set(v) { sessionState.latencyMs = v }
+            override fun component1() = value
+            override fun component2(): (Int) -> Unit = { value = it }
+        }
+    }
     var statusTip by remember { mutableStateOf<String?>(null) }
 
-    var showSearchBar by remember { mutableStateOf(false) }
-    var searchKeyword by remember { mutableStateOf("") }
-    var inSearchMode by remember { mutableStateOf(false) }
+    var showSearchBar by remember(sessionState) {
+        object : MutableState<Boolean> {
+            override var value: Boolean
+                get() = sessionState.showSearchBar
+                set(v) { sessionState.showSearchBar = v }
+            override fun component1() = value
+            override fun component2(): (Boolean) -> Unit = { value = it }
+        }
+    }
+    var searchKeyword by remember(sessionState) {
+        object : MutableState<String> {
+            override var value: String
+                get() = sessionState.searchKeyword
+                set(v) { sessionState.searchKeyword = v }
+            override fun component1() = value
+            override fun component2(): (String) -> Unit = { value = it }
+        }
+    }
+    var inSearchMode by remember(sessionState) {
+        object : MutableState<Boolean> {
+            override var value: Boolean
+                get() = sessionState.inSearchMode
+                set(v) { sessionState.inSearchMode = v }
+            override fun component1() = value
+            override fun component2(): (Boolean) -> Unit = { value = it }
+        }
+    }
 
     var editingMount by remember { mutableStateOf<CloudMountConfig?>(null) }
     var showEditor by remember { mutableStateOf(false) }
@@ -209,10 +308,10 @@ private fun CloudDriveBrowserBody(
         mutableStateOf(CloudDriveRepository.loadMountProgressMap(context, activeMount.id))
     }
 
-    // 取消过期请求防串台 + 记录每层目录的滚动与焦点位置（返回上级秒恢复）
+    // 取消过期请求防串台 + 记录每层目录的滚动与焦点位置（返回上级秒恢复，跨子页签保留）
     var browseJob by remember { mutableStateOf<Job?>(null) }
     val listState = rememberLazyListState()
-    val folderNavMemory = remember { mutableStateMapOf<String, Pair<Int, String>>() }
+    val folderNavMemory = sessionState.folderNavMemory
     var pendingRestorePath by remember { mutableStateOf<String?>(null) }
     val itemFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
 
@@ -303,18 +402,23 @@ private fun CloudDriveBrowserBody(
         }
     }
 
-    // 监听手机扫码推送新网盘配置：立即刷新列表并切过去
+    // 订阅网盘配置版本号（彻底杜绝手机推送新网盘时 TvAppShell 写入与本页读取的抢跑竞态）
+    val mountsRevision by CloudDriveRepository.mountsRevision.collectAsState()
+    LaunchedEffect(mountsRevision) {
+        val updatedList = CloudDriveRepository.loadMounts(context)
+        mounts = updatedList
+        val latestActiveId = CloudDriveRepository.getActiveMountId(context)
+            ?.takeIf { id -> updatedList.any { it.id == id } }
+            ?: updatedList.firstOrNull()?.id.orEmpty()
+        if (latestActiveId.isNotBlank() && latestActiveId != activeMountId) {
+            activeMountId = latestActiveId
+        }
+    }
+
+    // 监听手机扫码推送新网盘配置：关闭弹窗并提示（列表同步已由 mountsRevision 严格保证顺序）
     LaunchedEffect(Unit) {
         LanRemoteServer.commands.collect { cmd ->
             if (cmd is RemoteCommand.PushCloudMount) {
-                val updatedList = CloudDriveRepository.loadMounts(context)
-                mounts = updatedList
-                val matchedId = CloudDriveRepository.getActiveMountId(context)
-                    ?.takeIf { id -> updatedList.any { it.id == id } }
-                    ?: updatedList.firstOrNull()?.id.orEmpty()
-                if (matchedId.isNotBlank()) {
-                    activeMountId = matchedId
-                }
                 showQrPushDialog = false
                 showEditor = false
                 statusTip = "已收到手机推送的网盘「${cmd.name}」"
@@ -329,19 +433,16 @@ private fun CloudDriveBrowserBody(
         }
     }
 
-    LaunchedEffect(
-        activeMount.id,
-        activeMount.baseUrl,
-        activeMount.protocol,
-        activeMount.username,
-        activeMount.password,
-        activeMount.dirPassword
-    ) {
-        currentPath = CloudDriveRepository.normalizePath(activeMount.rootPath)
-        showSearchBar = false
-        searchKeyword = ""
+    val mountConfigKey = "${activeMount.id}|${activeMount.baseUrl}|${activeMount.protocol.id}|${activeMount.username}|${activeMount.password}|${activeMount.dirPassword}|${activeMount.rootPath}"
+    LaunchedEffect(mountConfigKey) {
         progressMap = CloudDriveRepository.loadMountProgressMap(context, activeMount.id)
-        loadDir(activeMount, currentPath)
+        if (sessionState.initializedMountKey != mountConfigKey || entries.isEmpty()) {
+            sessionState.initializedMountKey = mountConfigKey
+            currentPath = CloudDriveRepository.normalizePath(activeMount.rootPath)
+            showSearchBar = false
+            searchKeyword = ""
+            loadDir(activeMount, currentPath)
+        }
     }
 
     val rootNorm = CloudDriveRepository.normalizePath(activeMount.rootPath)
@@ -991,42 +1092,39 @@ private fun CloudEntryRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 左侧类型徽章或缩略图
-        if (!entry.isDir && entry.thumbUrl.isNotBlank()) {
-            CinePosterImage(
-                url = entry.thumbUrl,
-                contentDescription = entry.name,
-                modifier = Modifier
-                    .width(56.dp)
-                    .height(38.dp)
-                    .clip(RoundedCornerShape(5.dp))
+        // 左侧类型徽章（底层永远垫一层格式徽章，缩略图 404/加载中时绝不露黑洞）
+        val showThumb = !entry.isDir && entry.thumbUrl.isNotBlank()
+        Box(
+            modifier = Modifier
+                .width(if (showThumb) 56.dp else 46.dp)
+                .height(if (showThumb) 38.dp else 34.dp)
+                .clip(RoundedCornerShape(5.dp))
+                .background(
+                    if (entry.isDir) CineDeckColors.AccentAmber.copy(alpha = 0.14f)
+                    else if (isUhd) CineDeckColors.DarkroomRuby.copy(alpha = 0.22f)
+                    else CineDeckColors.FilmElevated
+                )
+                .border(
+                    1.dp,
+                    if (entry.isDir) CineDeckColors.AccentAmber.copy(alpha = 0.45f)
+                    else if (isUhd) CineDeckColors.DarkroomRuby
+                    else CineDeckColors.HairlineBorder,
+                    RoundedCornerShape(5.dp)
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = if (entry.isDir) "DIR" else entry.name.substringAfterLast('.', "VID").uppercase().take(4),
+                color = if (entry.isDir) CineDeckColors.AccentGold else if (isUhd) Color(0xFFFF8A80) else CineDeckColors.TextSecondary,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace
             )
-        } else {
-            Box(
-                modifier = Modifier
-                    .width(46.dp)
-                    .height(34.dp)
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(
-                        if (entry.isDir) CineDeckColors.AccentAmber.copy(alpha = 0.14f)
-                        else if (isUhd) CineDeckColors.DarkroomRuby.copy(alpha = 0.22f)
-                        else CineDeckColors.FilmElevated
-                    )
-                    .border(
-                        1.dp,
-                        if (entry.isDir) CineDeckColors.AccentAmber.copy(alpha = 0.45f)
-                        else if (isUhd) CineDeckColors.DarkroomRuby
-                        else CineDeckColors.HairlineBorder,
-                        RoundedCornerShape(5.dp)
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = if (entry.isDir) "DIR" else entry.name.substringAfterLast('.', "VID").uppercase().take(4),
-                    color = if (entry.isDir) CineDeckColors.AccentGold else if (isUhd) Color(0xFFFF8A80) else CineDeckColors.TextSecondary,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace
+            if (showThumb) {
+                CinePosterImage(
+                    url = entry.thumbUrl,
+                    contentDescription = entry.name,
+                    modifier = Modifier.fillMaxSize()
                 )
             }
         }

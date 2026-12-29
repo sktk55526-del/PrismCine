@@ -3,7 +3,11 @@ package com.cinedeck.app.bridge
 import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -147,8 +151,10 @@ object NetdiskPanRepository {
         .followRedirects(true)
         .build()
 
-    // Cache temp folder fid per provider+cookieHash
+    // Cache temp folder fid per provider+cookieHash (guarded by Mutex to prevent duplicate folders on concurrent play + pre-resolve)
     private val tempFolderCache = ConcurrentHashMap<String, String>()
+    private val tempFolderMutex = Mutex()
+    private data class TempFileEntry(val fid: String, val name: String, val sizeBytes: Long)
 
     // Bounded LRU cache (5 min TTL) for PanSou search results to prevent rate-limit 403s on repeat taps
     private data class SearchCacheEntry(val response: PanSearchResponse, val expiresAtMs: Long)
@@ -231,9 +237,15 @@ object NetdiskPanRepository {
         }.getOrDefault(emptyList())
     }
 
-    private fun pickDoubanPoster(resultTitle: String, hits: List<DoubanPosterHit>): String {
-        if (hits.isEmpty()) return ""
+    private fun pickDoubanPoster(
+        resultTitle: String,
+        searchKeyword: String,
+        existingPoster: String,
+        hits: List<DoubanPosterHit>
+    ): String {
+        if (hits.isEmpty()) return existingPoster
         val normTitle = resultTitle.lowercase().replace(Regex("""[\s:：·\-—_()（）《》\[\]【】]"""), "")
+        val normKw = searchKeyword.lowercase().replace(Regex("""[\s:：·\-—_()（）《》\[\]【】]"""), "")
         // Prefer longest matching Douban title so "流浪地球2" beats "流浪地球"
         val best = hits
             .filter { h ->
@@ -241,7 +253,12 @@ object NetdiskPanRepository {
                 nh.isNotEmpty() && (normTitle.contains(nh) || nh.contains(normTitle))
             }
             .maxByOrNull { it.title.length }
-        return best?.imgUrl ?: hits.first().imgUrl
+        if (best != null) return best.imgUrl
+        // Only fall back to top Douban hit if this row actually relates to the searched keyword (prevents wrong posters on unrelated items)
+        if (normKw.length >= 2 && normTitle.contains(normKw)) {
+            return hits.first().imgUrl
+        }
+        return existingPoster
     }
 
     fun isPanStreamUrl(url: String?): Boolean =
@@ -383,99 +400,103 @@ object NetdiskPanRepository {
                 }
             }
 
-            var lastErr = ""
-            // Rotate across primary + fallback PanSou mirrors (POST first, then GET fallback) to avoid single-node 403/504
-            for ((mIdx, base) in mirrorList.withIndex()) {
-                val getUrl = "$base/api/search?kw=$encKw&cloud_types=quark,uc&res=merge"
-                val attempts = if (mIdx == 0) listOf(true to 0L, false to 0L) else listOf(true to 300L, false to 0L)
-                for ((usePost, backoffMs) in attempts) {
-                    if (backoffMs > 0L) delay(backoffMs)
-                    try {
-                        val req = if (usePost) {
-                            Request.Builder()
-                                .url("$base/api/search")
-                                .post(postBody.toRequestBody(JSON_MT))
-                                .header("User-Agent", BROWSER_UA)
-                                .header("Origin", base)
-                                .header("Referer", "$base/")
-                                .header("Accept", "application/json")
-                                .build()
-                        } else {
-                            Request.Builder()
-                                .url(getUrl)
-                                .get()
-                                .header("User-Agent", BROWSER_UA)
-                                .header("Referer", "$base/")
-                                .header("Accept", "application/json")
-                                .build()
-                        }
-                        httpClient.newCall(req).execute().use { resp ->
-                            val elapsed = (System.currentTimeMillis() - t0).toInt()
-                            if (!resp.isSuccessful) {
-                                lastErr = "HTTP ${resp.code}"
-                                return@use
+            coroutineScope {
+                // Launch Douban official poster lookup in parallel with PanSou so it adds 0ms serial latency
+                val doubanDeferred = async { fetchDoubanPosters(kw) }
+                var lastErr = ""
+                // Rotate across primary + fallback PanSou mirrors (POST first, then GET fallback) to avoid single-node 403/504
+                for ((mIdx, base) in mirrorList.withIndex()) {
+                    val getUrl = "$base/api/search?kw=$encKw&cloud_types=quark,uc&res=merge"
+                    val attempts = if (mIdx == 0) listOf(true to 0L, false to 0L) else listOf(true to 300L, false to 0L)
+                    for ((usePost, backoffMs) in attempts) {
+                        if (backoffMs > 0L) delay(backoffMs)
+                        try {
+                            val req = if (usePost) {
+                                Request.Builder()
+                                    .url("$base/api/search")
+                                    .post(postBody.toRequestBody(JSON_MT))
+                                    .header("User-Agent", BROWSER_UA)
+                                    .header("Origin", base)
+                                    .header("Referer", "$base/")
+                                    .header("Accept", "application/json")
+                                    .build()
+                            } else {
+                                Request.Builder()
+                                    .url(getUrl)
+                                    .get()
+                                    .header("User-Agent", BROWSER_UA)
+                                    .header("Referer", "$base/")
+                                    .header("Accept", "application/json")
+                                    .build()
                             }
-                            val raw = resp.body?.string().orEmpty()
-                            val json = JSONObject(raw)
-                            val data = json.optJSONObject("data") ?: JSONObject()
-                            val merged = data.optJSONObject("merged_by_type") ?: JSONObject()
+                            httpClient.newCall(req).execute().use { resp ->
+                                val elapsed = (System.currentTimeMillis() - t0).toInt()
+                                if (!resp.isSuccessful) {
+                                    lastErr = "HTTP ${resp.code}"
+                                    return@use
+                                }
+                                val raw = resp.body?.string().orEmpty()
+                                val json = JSONObject(raw)
+                                val data = json.optJSONObject("data") ?: JSONObject()
+                                val merged = data.optJSONObject("merged_by_type") ?: JSONObject()
 
-                            val dedup = LinkedHashMap<String, PanSearchResult>()
-                            listOf("quark" to NetdiskProvider.QUARK, "uc" to NetdiskProvider.UC).forEach { (key, prov) ->
-                                val arr = merged.optJSONArray(key) ?: return@forEach
-                                for (i in 0 until arr.length()) {
-                                    val o = arr.optJSONObject(i) ?: continue
-                                    val url = o.optString("url").trim()
-                                    if (url.isBlank()) continue
-                                    val pwdId = extractPwdId(url)
-                                    if (pwdId.isBlank()) continue
-                                    val note = o.optString("note").trim().ifBlank { kw }
-                                    if (!isSafeTitle(note)) continue
-                                    val passcode = o.optString("password").trim().ifBlank { extractPasscode(note) }
-                                    val src = o.optString("source").trim()
-                                        .removePrefix("plugin:")
-                                        .removePrefix("tg:")
-                                    val imgs = o.optJSONArray("images")
-                                    val poster = if (imgs != null && imgs.length() > 0) imgs.optString(0).trim() else ""
-                                    val dt = o.optString("datetime").take(10).let { if (it.startsWith("0001")) "" else it }
-                                    val dedupKey = "${prov.id}_$pwdId"
-                                    if (!dedup.containsKey(dedupKey)) {
-                                        dedup[dedupKey] = PanSearchResult(
-                                            title = note,
-                                            shareUrl = url,
-                                            passcode = passcode,
-                                            provider = prov,
-                                            sourceTag = src,
-                                            posterUrl = poster,
-                                            dateText = dt
-                                        )
+                                val dedup = LinkedHashMap<String, PanSearchResult>()
+                                listOf("quark" to NetdiskProvider.QUARK, "uc" to NetdiskProvider.UC).forEach { (key, prov) ->
+                                    val arr = merged.optJSONArray(key) ?: return@forEach
+                                    for (i in 0 until arr.length()) {
+                                        val o = arr.optJSONObject(i) ?: continue
+                                        val url = o.optString("url").trim()
+                                        if (url.isBlank()) continue
+                                        val pwdId = extractPwdId(url)
+                                        if (pwdId.isBlank()) continue
+                                        val note = o.optString("note").trim().ifBlank { kw }
+                                        if (!isSafeTitle(note)) continue
+                                        val passcode = o.optString("password").trim().ifBlank { extractPasscode(note) }
+                                        val src = o.optString("source").trim()
+                                            .removePrefix("plugin:")
+                                            .removePrefix("tg:")
+                                        val imgs = o.optJSONArray("images")
+                                        val poster = if (imgs != null && imgs.length() > 0) imgs.optString(0).trim() else ""
+                                        val dt = o.optString("datetime").take(10).let { if (it.startsWith("0001")) "" else it }
+                                        val dedupKey = "${prov.id}_$pwdId"
+                                        if (!dedup.containsKey(dedupKey)) {
+                                            dedup[dedupKey] = PanSearchResult(
+                                                title = note,
+                                                shareUrl = url,
+                                                passcode = passcode,
+                                                provider = prov,
+                                                sourceTag = src,
+                                                posterUrl = poster,
+                                                dateText = dt
+                                            )
+                                        }
                                     }
                                 }
-                            }
-                            val doubanHits = fetchDoubanPosters(kw)
-                            val enriched = dedup.values
-                                .sortedByDescending { scoreSearchResult(it) }
-                                .map { item ->
-                                    val dbPoster = pickDoubanPoster(item.title, doubanHits)
-                                    // Prefer official Douban movie poster when matched (avoids dead/unrelated Telegram thumbnails)
-                                    if (dbPoster.isNotBlank()) item.copy(posterUrl = dbPoster) else item
+                                val doubanHits = runCatching { doubanDeferred.await() }.getOrDefault(emptyList())
+                                val enriched = dedup.values
+                                    .sortedByDescending { scoreSearchResult(it) }
+                                    .map { item ->
+                                        val matchedPoster = pickDoubanPoster(item.title, kw, item.posterUrl, doubanHits)
+                                        if (matchedPoster != item.posterUrl) item.copy(posterUrl = matchedPoster) else item
+                                    }
+                                val finalResp = PanSearchResponse(results = enriched, latencyMs = elapsed)
+                                if (enriched.isNotEmpty()) {
+                                    searchCache[cacheKey] = SearchCacheEntry(finalResp, System.currentTimeMillis() + 5 * 60 * 1000L)
                                 }
-                            val finalResp = PanSearchResponse(results = enriched, latencyMs = elapsed)
-                            if (enriched.isNotEmpty()) {
-                                searchCache[cacheKey] = SearchCacheEntry(finalResp, System.currentTimeMillis() + 5 * 60 * 1000L)
+                                return@coroutineScope finalResp
                             }
-                            return@withContext finalResp
+                        } catch (e: Exception) {
+                            lastErr = e.message ?: "请求超时"
+                            Log.w(TAG, "PanSou attempt failed ($base, post=$usePost): $lastErr")
                         }
-                    } catch (e: Exception) {
-                        lastErr = e.message ?: "请求超时"
-                        Log.w(TAG, "PanSou attempt failed ($base, post=$usePost): $lastErr")
                     }
                 }
+                doubanDeferred.cancel()
+                PanSearchResponse(
+                    errorMessage = "盘搜接口繁忙（$lastErr），请间隔 2 秒再试，或在「配置 Cookie」里填写自建 PanSou 地址",
+                    latencyMs = (System.currentTimeMillis() - t0).toInt()
+                )
             }
-            PanSearchResponse(
-                errorMessage = "盘搜接口繁忙（$lastErr），请间隔 2 秒再试，或在「配置 Cookie」里填写自建 PanSou 地址",
-                latencyMs = (System.currentTimeMillis() - t0).toInt()
-            )
         }
 
     /** 2) 验证夸克 / UC Cookie 是否有效 */
@@ -677,7 +698,7 @@ object NetdiskPanRepository {
         }
     }
 
-    /** 构造按需转存直连播放的 pan:// 标识 */
+    /** 构造按需转存直连播放的 pan:// 标识（附带文件字节大小，避免不同剧的同名集数如 01.mkv 误复用撞车） */
     fun encodePanStreamRef(file: PanShareFile, subFile: PanShareFile? = null): String {
         val sb = StringBuilder(PAN_SCHEME)
             .append(file.provider.id).append("|")
@@ -686,10 +707,16 @@ object NetdiskPanRepository {
             .append(file.fid).append("|")
             .append(URLEncoder.encode(file.shareFidToken, "UTF-8")).append("|")
             .append(URLEncoder.encode(file.fileName, "UTF-8"))
+        if (file.sizeBytes > 0L) {
+            sb.append("|size=").append(file.sizeBytes)
+        }
         if (subFile != null) {
             sb.append("|subFid=").append(subFile.fid)
             sb.append("|subTok=").append(URLEncoder.encode(subFile.shareFidToken, "UTF-8"))
             sb.append("|subName=").append(URLEncoder.encode(subFile.fileName, "UTF-8"))
+            if (subFile.sizeBytes > 0L) {
+                sb.append("|subSize=").append(subFile.sizeBytes)
+            }
         }
         return sb.toString()
     }
@@ -769,11 +796,13 @@ object NetdiskPanRepository {
             val fid = parts.getOrNull(3).orEmpty()
             val fidToken = runCatching { URLDecoder.decode(parts.getOrNull(4).orEmpty(), "UTF-8") }.getOrDefault("")
             val targetFileName = runCatching { URLDecoder.decode(parts.getOrNull(5).orEmpty(), "UTF-8") }.getOrDefault("")
+            val targetSize = parts.drop(6).firstOrNull { it.startsWith("size=") }?.substringAfter("size=")?.toLongOrNull() ?: 0L
             val subFid = parts.drop(6).firstOrNull { it.startsWith("subFid=") }?.substringAfter("subFid=")
             val subTok = parts.drop(6).firstOrNull { it.startsWith("subTok=") }?.substringAfter("subTok=")
                 ?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault("") }
             val subName = parts.drop(6).firstOrNull { it.startsWith("subName=") }?.substringAfter("subName=")
                 ?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault("") }
+            val subSize = parts.drop(6).firstOrNull { it.startsWith("subSize=") }?.substringAfter("subSize=")?.toLongOrNull() ?: 0L
 
             val cookie = getCookie(context, provider)
             if (cookie.isBlank()) {
@@ -798,14 +827,23 @@ object NetdiskPanRepository {
                         errorMessage = "${provider.label} 登录态失效或无法创建临时目录，请重新更新 Cookie"
                     )
 
-                // Step B: 优先复用临时目录中已存在的同名文件（重播/续播秒开，不重复转存）；否则清理超限旧文件再转存
-                val existingTempFiles = listTempFolderByName(host, pr, fr, tempDirFid, cookie, referer)
-                var savedVideoFid = targetFileName.takeIf { it.isNotBlank() }?.let { existingTempFiles[it] }
-                var savedSubFid = subName?.takeIf { it.isNotBlank() }?.let { existingTempFiles[it] }
+                // Step B: 按「文件名 + 字节大小」双核对复用临时目录已有文件（重播秒开且绝不误播不同剧的同名 01.mkv）
+                val existingTempEntries = listTempFolderEntries(host, pr, fr, tempDirFid, cookie, referer)
+                fun findCachedFid(name: String?, sizeBytes: Long): String? {
+                    if (name.isNullOrBlank()) return null
+                    return if (sizeBytes > 0L) {
+                        existingTempEntries.firstOrNull { it.name == name && it.sizeBytes == sizeBytes }?.fid
+                    } else {
+                        existingTempEntries.firstOrNull { it.name == name }?.fid
+                    }
+                }
+                var savedVideoFid = findCachedFid(targetFileName, targetSize)
+                var savedSubFid = findCachedFid(subName, subSize)
 
                 if (savedVideoFid.isNullOrBlank()) {
-                    if (existingTempFiles.size >= MAX_TEMP_FILES) {
-                        pruneTempFolderIfNeeded(host, pr, fr, tempDirFid, cookie, referer)
+                    if (existingTempEntries.size >= MAX_TEMP_FILES) {
+                        val protectedFids = setOfNotNull(savedSubFid)
+                        deleteExcessTempEntries(host, pr, fr, existingTempEntries, protectedFids, cookie, referer)
                     }
                     val fidList = mutableListOf(fid)
                     val tokList = mutableListOf(fidToken)
@@ -875,14 +913,14 @@ object NetdiskPanRepository {
         runCatching { resolvePanStream(context, raw) }
     }
 
-    private fun listTempFolderByName(
+    private fun listTempFolderEntries(
         host: String,
         pr: String,
         fr: String,
         tempDirFid: String,
         cookie: String,
         referer: String
-    ): Map<String, String> = runCatching {
+    ): List<TempFileEntry> = runCatching {
         val listUrl = "$host/1/clouddrive/file/sort?pr=$pr&fr=$fr&pdir_fid=$tempDirFid&_page=1&_size=50&_fetch_total=1&_sort=updated_at:desc"
         val req = Request.Builder()
             .url(listUrl)
@@ -891,7 +929,7 @@ object NetdiskPanRepository {
             .header("Referer", referer)
             .header("Cookie", cookie)
             .build()
-        val out = LinkedHashMap<String, String>()
+        val out = mutableListOf<TempFileEntry>()
         httpClient.newCall(req).execute().use { resp ->
             val arr = JSONObject(resp.body?.string().orEmpty())
                 .optJSONObject("data")?.optJSONArray("list") ?: JSONArray()
@@ -899,15 +937,16 @@ object NetdiskPanRepository {
                 val o = arr.optJSONObject(i) ?: continue
                 val name = o.optString("file_name").trim()
                 val fid = o.optString("fid").trim()
-                if (name.isNotBlank() && fid.isNotBlank() && !out.containsKey(name)) {
-                    out[name] = fid
+                val size = o.optLong("size", 0L)
+                if (name.isNotBlank() && fid.isNotBlank()) {
+                    out.add(TempFileEntry(fid = fid, name = name, sizeBytes = size))
                 }
             }
         }
         out
-    }.getOrDefault(emptyMap())
+    }.getOrDefault(emptyList())
 
-    private fun ensureTempFolder(
+    private suspend fun ensureTempFolder(
         provider: NetdiskProvider,
         host: String,
         pr: String,
@@ -918,99 +957,89 @@ object NetdiskPanRepository {
         val cacheKey = "${provider.id}_${cookie.hashCode()}"
         tempFolderCache[cacheKey]?.let { return it }
 
-        // 1) Look up root directory for existing TEMP_DIR_NAME
-        val listUrl = "$host/1/clouddrive/file/sort?pr=$pr&fr=$fr&pdir_fid=0&_page=1&_size=100&_fetch_total=1&_fetch_sub_dirs=0&_sort=file_type:asc,updated_at:desc"
-        val listReq = Request.Builder()
-            .url(listUrl)
-            .get()
-            .header("User-Agent", BROWSER_UA)
-            .header("Referer", referer)
-            .header("Cookie", cookie)
-            .build()
-        httpClient.newCall(listReq).execute().use { resp ->
-            val j = JSONObject(resp.body?.string().orEmpty())
-            if (j.optInt("status", 0) == 401 || j.optInt("code", 0) == 31001) return null
-            val arr = j.optJSONObject("data")?.optJSONArray("list") ?: JSONArray()
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                if (o.optBoolean("dir", false) && o.optString("file_name") == TEMP_DIR_NAME) {
-                    val fid = o.optString("fid").trim()
-                    if (fid.isNotBlank()) {
-                        tempFolderCache[cacheKey] = fid
-                        return fid
-                    }
-                }
-            }
-        }
+        return tempFolderMutex.withLock {
+            tempFolderCache[cacheKey]?.let { return@withLock it }
 
-        // 2) Create TEMP_DIR_NAME if not found
-        val createBody = JSONObject().apply {
-            put("pdir_fid", "0")
-            put("file_name", TEMP_DIR_NAME)
-            put("dir_path", "")
-            put("dir_init_lock", false)
-        }.toString()
-        val createReq = Request.Builder()
-            .url("$host/1/clouddrive/file?pr=$pr&fr=$fr")
-            .post(createBody.toRequestBody(JSON_MT))
-            .header("User-Agent", BROWSER_UA)
-            .header("Referer", referer)
-            .header("Cookie", cookie)
-            .build()
-        httpClient.newCall(createReq).execute().use { resp ->
-            val j = JSONObject(resp.body?.string().orEmpty())
-            val fid = j.optJSONObject("data")?.optString("fid").orEmpty().trim()
-            if (fid.isNotBlank()) {
-                tempFolderCache[cacheKey] = fid
-                return fid
-            }
-        }
-        return null
-    }
-
-    private fun pruneTempFolderIfNeeded(
-        host: String,
-        pr: String,
-        fr: String,
-        tempDirFid: String,
-        cookie: String,
-        referer: String
-    ) {
-        runCatching {
-            val listUrl = "$host/1/clouddrive/file/sort?pr=$pr&fr=$fr&pdir_fid=$tempDirFid&_page=1&_size=50&_fetch_total=1&_sort=updated_at:desc"
-            val req = Request.Builder()
+            // 1) Look up root directory for existing TEMP_DIR_NAME
+            val listUrl = "$host/1/clouddrive/file/sort?pr=$pr&fr=$fr&pdir_fid=0&_page=1&_size=100&_fetch_total=1&_fetch_sub_dirs=0&_sort=file_type:asc,updated_at:desc"
+            val listReq = Request.Builder()
                 .url(listUrl)
                 .get()
                 .header("User-Agent", BROWSER_UA)
                 .header("Referer", referer)
                 .header("Cookie", cookie)
                 .build()
-            val toDelete = mutableListOf<String>()
-            httpClient.newCall(req).execute().use { resp ->
-                val arr = JSONObject(resp.body?.string().orEmpty())
-                    .optJSONObject("data")?.optJSONArray("list") ?: JSONArray()
-                if (arr.length() >= MAX_TEMP_FILES) {
-                    for (i in (MAX_TEMP_FILES / 2) until arr.length()) {
-                        val f = arr.optJSONObject(i)?.optString("fid").orEmpty().trim()
-                        if (f.isNotBlank()) toDelete.add(f)
+            httpClient.newCall(listReq).execute().use { resp ->
+                val j = JSONObject(resp.body?.string().orEmpty())
+                if (j.optInt("status", 0) == 401 || j.optInt("code", 0) == 31001) return@withLock null
+                val arr = j.optJSONObject("data")?.optJSONArray("list") ?: JSONArray()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    if (o.optBoolean("dir", false) && o.optString("file_name") == TEMP_DIR_NAME) {
+                        val fid = o.optString("fid").trim()
+                        if (fid.isNotBlank()) {
+                            tempFolderCache[cacheKey] = fid
+                            return@withLock fid
+                        }
                     }
                 }
             }
-            if (toDelete.isNotEmpty()) {
-                val delBody = JSONObject().apply {
-                    put("action_type", 2)
-                    put("filelist", JSONArray(toDelete))
-                    put("exclude_fids", JSONArray())
-                }.toString()
-                val delReq = Request.Builder()
-                    .url("$host/1/clouddrive/file/delete?pr=$pr&fr=$fr")
-                    .post(delBody.toRequestBody(JSON_MT))
-                    .header("User-Agent", BROWSER_UA)
-                    .header("Referer", referer)
-                    .header("Cookie", cookie)
-                    .build()
-                httpClient.newCall(delReq).execute().close()
+
+            // 2) Create TEMP_DIR_NAME if not found
+            val createBody = JSONObject().apply {
+                put("pdir_fid", "0")
+                put("file_name", TEMP_DIR_NAME)
+                put("dir_path", "")
+                put("dir_init_lock", false)
+            }.toString()
+            val createReq = Request.Builder()
+                .url("$host/1/clouddrive/file?pr=$pr&fr=$fr")
+                .post(createBody.toRequestBody(JSON_MT))
+                .header("User-Agent", BROWSER_UA)
+                .header("Referer", referer)
+                .header("Cookie", cookie)
+                .build()
+            httpClient.newCall(createReq).execute().use { resp ->
+                val j = JSONObject(resp.body?.string().orEmpty())
+                val fid = j.optJSONObject("data")?.optString("fid").orEmpty().trim()
+                if (fid.isNotBlank()) {
+                    tempFolderCache[cacheKey] = fid
+                    return@withLock fid
+                }
             }
+            null
+        }
+    }
+
+    private fun deleteExcessTempEntries(
+        host: String,
+        pr: String,
+        fr: String,
+        existingEntries: List<TempFileEntry>,
+        protectedFids: Set<String>,
+        cookie: String,
+        referer: String
+    ) {
+        if (existingEntries.size < MAX_TEMP_FILES) return
+        val toDelete = existingEntries
+            .drop(MAX_TEMP_FILES / 2)
+            .map { it.fid }
+            .filter { it.isNotBlank() && it !in protectedFids }
+        if (toDelete.isEmpty()) return
+        runCatching {
+            val delBody = JSONObject().apply {
+                put("action_type", 2)
+                put("filelist", JSONArray(toDelete))
+                put("exclude_fids", JSONArray())
+            }.toString()
+            val delReq = Request.Builder()
+                .url("$host/1/clouddrive/file/delete?pr=$pr&fr=$fr")
+                .post(delBody.toRequestBody(JSON_MT))
+                .header("User-Agent", BROWSER_UA)
+                .header("Referer", referer)
+                .header("Cookie", cookie)
+                .build()
+            httpClient.newCall(delReq).execute().close()
         }
     }
 

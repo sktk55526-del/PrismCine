@@ -68,7 +68,8 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             var playingMovie by remember { mutableStateOf<Pair<UiMovie, Int>?>(null) }
-            var forceIjkForSession by remember(playingMovie) { mutableStateOf(false) }
+            // Triple(reasonToast, currentEpIdx, currentPosSec) preserved seamlessly when ExoPlayer falls back to IJK
+            var ijkFallbackState by remember(playingMovie) { mutableStateOf<Triple<String, Int, Long>?>(null) }
             var activeLines by remember { mutableStateOf<List<UiPlayLine>>(emptyList()) }
             var showSplash by remember { mutableStateOf(true) }
             var homeDataReady by remember { mutableStateOf(false) }
@@ -172,7 +173,7 @@ class MainActivity : ComponentActivity() {
                             repo.saveWatchProgress(playing.first, ep, pos, dur)
                         }
                     }
-                    if (repo.useExoPlayer && !forceIjkForSession) {
+                    if (repo.useExoPlayer && ijkFallbackState == null) {
                         ExoPlayerScreen(
                             movie = playing.first,
                             episodeIndex = playing.second,
@@ -188,18 +189,24 @@ class MainActivity : ComponentActivity() {
                             onSaveSeriesSkipOutro = { secFromEnd -> repo.setSeriesSkipOutro(playing.first.title, secFromEnd) },
                             onSaveProgress = saveProgressCallback,
                             onLoadCrossSiteLines = crossLoader,
-                            onFallbackToIjk = { forceIjkForSession = true },
+                            onFallbackToIjk = { reason, epIdx, posSec ->
+                                ijkFallbackState = Triple(reason, epIdx, posSec)
+                            },
                             onBack = { playingMovie = null }
                         )
                     } else {
+                        val fb = ijkFallbackState
+                        val ijkEp = fb?.second ?: playing.second
+                        val ijkPos = fb?.third?.takeIf { it > 0L } ?: initialPos
                         IjkPlayerScreen(
                             movie = playing.first,
-                            episodeIndex = playing.second,
+                            episodeIndex = ijkEp,
                             lines = activeLines,
                             hwDecode = repo.hwDecode,
                             adFilterEnabled = repo.adFilterEnabled,
                             isLive = isLive,
-                            initialPositionSec = initialPos,
+                            initialPositionSec = ijkPos,
+                            initialToastMessage = fb?.first,
                             seriesSkipIntroSec = seriesIntro,
                             seriesSkipOutroSec = seriesOutro,
                             onSaveSeriesSkipIntro = { sec -> repo.setSeriesSkipIntro(playing.first.title, sec) },

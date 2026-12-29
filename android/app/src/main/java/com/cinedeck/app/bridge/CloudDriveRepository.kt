@@ -4,6 +4,8 @@ import android.content.Context
 import android.util.Base64
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -135,6 +137,10 @@ object CloudDriveRepository {
     // "${mountId}|${path}" -> cached page-1 browse result
     private data class CachedDir(val result: CloudBrowseResult, val cachedAtMs: Long)
     private val dirCache = ConcurrentHashMap<String, CachedDir>()
+
+    // Reactive revision counter incremented on every mount save so UI never races TvAppShell on QR push
+    private val _mountsRevision = MutableStateFlow(0)
+    val mountsRevision = _mountsRevision.asStateFlow()
 
     val defaultMounts: List<CloudMountConfig> = listOf(
         CloudMountConfig(
@@ -273,6 +279,7 @@ object CloudDriveRepository {
             .edit()
             .putString(KEY_MOUNTS, arr.toString())
             .apply()
+        _mountsRevision.value += 1
     }
 
     fun upsertMount(context: Context, mount: CloudMountConfig): List<CloudMountConfig> {
@@ -287,8 +294,8 @@ object CloudDriveRepository {
         val current = loadMounts(context).toMutableList()
         val idx = current.indexOfFirst { it.id == normalized.id }
         if (idx >= 0) current[idx] = normalized else current.add(0, normalized)
-        saveMounts(context, current)
         saveActiveMountId(context, normalized.id)
+        saveMounts(context, current)
         return current
     }
 

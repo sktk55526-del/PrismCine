@@ -160,7 +160,7 @@ fun ExoPlayerScreen(
     onSaveSeriesSkipOutro: (Long) -> Unit = {},
     onSaveProgress: (Int, Long, Long) -> Unit = { _, _, _ -> },
     onLoadCrossSiteLines: (suspend () -> List<UiPlayLine>)? = null,
-    onFallbackToIjk: ((String) -> Unit)? = null,
+    onFallbackToIjk: ((String, Int, Long) -> Unit)? = null,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -674,12 +674,22 @@ fun ExoPlayerScreen(
                     val nextEp = if (curPos >= 0) epList.getOrNull(curPos + 1) else null
                     if (nextEp != null && nextEp.streamUrl.isNotBlank()) {
                         prefetchedNextForEp = true
-                        if (WebStreamSniffer.isSniffUrl(nextEp.streamUrl)) {
-                            WebStreamSniffer.prefetch(context, nextEp.streamUrl)
-                        } else {
-                            LocalAdFilterProxy.prefetchNextEpisode(nextEp.streamUrl)
+                        when {
+                            NetdiskPanRepository.isPanStreamUrl(nextEp.streamUrl) -> {
+                                // Already pre-resolved silently at 65% / last 60s
+                            }
+                            CloudDriveRepository.isCloudStreamUrl(nextEp.streamUrl) -> {
+                                // Resolved fresh via Alist /api/fs/get right on episode switch
+                            }
+                            WebStreamSniffer.isSniffUrl(nextEp.streamUrl) -> {
+                                WebStreamSniffer.prefetch(context, nextEp.streamUrl)
+                                toastMessage = "已预加载下一集「${nextEp.title}」"
+                            }
+                            else -> {
+                                LocalAdFilterProxy.prefetchNextEpisode(nextEp.streamUrl)
+                                toastMessage = "已预加载下一集「${nextEp.title}」"
+                            }
                         }
-                        toastMessage = "已预加载下一集「${nextEp.title}」"
                     }
                 }
             }
@@ -798,7 +808,7 @@ fun ExoPlayerScreen(
                 // 所有备用线都失败且为直播特殊封装编码时，自动切换 IJK(FFmpeg) 兜底
                 if (isLive && !audioFallbackTriggered && onFallbackToIjk != null) {
                     audioFallbackTriggered = true
-                    onFallbackToIjk("当前频道采用特殊编码，已自动切换 FFmpeg 软解")
+                    onFallbackToIjk("当前频道采用特殊编码，已自动切换 FFmpeg 软解", currentEpIdx, positionSec.toLong())
                     return
                 }
                 isBuffering = false
@@ -806,7 +816,7 @@ fun ExoPlayerScreen(
             }
             override fun onTracksChanged(tracks: Tracks) {
                 audioTracks = extractExoAudioTracks(tracks)
-                // 检测广电直播常见的 MP2 / AC-3 / E-AC-3 / DTS 等系统不支持硬解的无声音轨，自动切 FFmpeg 软解发声
+                // 检测广电直播与 4K MKV 常见的 MP2 / AC-3 / E-AC-3 / DTS 等系统不支持硬解的无声音轨，自动切 FFmpeg 软解发声并继承集数与进度
                 if (!audioFallbackTriggered && onFallbackToIjk != null) {
                     val audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
                     val hasAnySupportedAudio = audioGroups.any { g ->
@@ -814,7 +824,10 @@ fun ExoPlayerScreen(
                     }
                     if (audioGroups.isNotEmpty() && !hasAnySupportedAudio) {
                         audioFallbackTriggered = true
-                        onFallbackToIjk("检测到杜比/MP2音轨，已自动切换 FFmpeg 软解发声")
+                        if (!isLive && positionSec > 2.0) {
+                            onSaveProgress(currentEpIdx, positionSec.toLong(), durationSec.toLong())
+                        }
+                        onFallbackToIjk("检测到杜比/DTS/MP2 音轨，已自动切换 FFmpeg 软解发声", currentEpIdx, positionSec.toLong())
                     }
                 }
             }

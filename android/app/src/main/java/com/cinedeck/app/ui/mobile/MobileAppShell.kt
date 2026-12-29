@@ -419,6 +419,7 @@ fun MobileAppShell(
                     )
 
                     MobileTab.Cloud -> MobileCloudDriveContent(
+                        isPlayerOpen = isPlayerOpen,
                         onPlayMovie = onPlayMovie
                     )
 

@@ -110,6 +110,7 @@ fun IjkPlayerScreen(
     adFilterEnabled: Boolean = true,
     isLive: Boolean = false,
     initialPositionSec: Long = 0L,
+    initialToastMessage: String? = null,
     seriesSkipIntroSec: Long = 0L,
     seriesSkipOutroSec: Long = 0L,
     onSaveSeriesSkipIntro: (Long) -> Unit = {},
@@ -139,7 +140,7 @@ fun IjkPlayerScreen(
         mutableDoubleStateOf(if (!isLive && initialPositionSec > 5L) initialPositionSec.toDouble() else 0.0)
     }
 
-    var toastMessage by remember { mutableStateOf<String?>(null) }
+    var toastMessage by remember(movie.id, episodeIndex, initialToastMessage) { mutableStateOf(initialToastMessage) }
     var isPaused by remember { mutableStateOf(false) }
     var speedIdx by remember { mutableIntStateOf(0) }
     var danmakuEnabled by remember { mutableStateOf(false) }
@@ -193,7 +194,8 @@ fun IjkPlayerScreen(
     var isSniffing by remember(rawStreamUrl) {
         mutableStateOf(needsAsyncResolve)
     }
-    LaunchedEffect(rawStreamUrl) {
+    var cloudRefreshAttempt by remember(rawStreamUrl) { mutableIntStateOf(0) }
+    LaunchedEffect(rawStreamUrl, cloudRefreshAttempt) {
         if (WebStreamSniffer.isSniffUrl(rawStreamUrl)) {
             isSniffing = true
             isBuffering = true
@@ -210,7 +212,7 @@ fun IjkPlayerScreen(
         } else if (CloudDriveRepository.isCloudStreamUrl(rawStreamUrl)) {
             isSniffing = true
             isBuffering = true
-            toastMessage = "正在获取网盘原画直链…"
+            toastMessage = if (cloudRefreshAttempt > 0) "网盘直链已过期，正在自动续签…" else "正在获取网盘原画直链…"
             val cloudRes = CloudDriveRepository.resolveCloudStream(context, rawStreamUrl)
             isSniffing = false
             if (cloudRes != null && cloudRes.playableRawUrl.isNotBlank()) {
@@ -223,7 +225,10 @@ fun IjkPlayerScreen(
         } else if (NetdiskPanRepository.isPanStreamUrl(rawStreamUrl)) {
             isSniffing = true
             isBuffering = true
-            toastMessage = "正在秒转存并提取 4K 原画直链…"
+            toastMessage = if (cloudRefreshAttempt > 0) "4K 直链已过期，正在自动重拉续播…" else "正在秒转存并提取 4K 原画直链…"
+            if (cloudRefreshAttempt > 0) {
+                NetdiskPanRepository.invalidateResolveCache(rawStreamUrl)
+            }
             val panRes = NetdiskPanRepository.resolvePanStream(context, rawStreamUrl)
             isSniffing = false
             if (!panRes.playableRawUrl.isNullOrBlank()) {
@@ -331,9 +336,18 @@ fun IjkPlayerScreen(
                 false
             }
             setOnErrorListener { _, _, _ ->
-                isBuffering = false
-                toastMessage = "当前线路解码失败，建议切换其他线路"
-                true
+                if (
+                    (CloudDriveRepository.isCloudStreamUrl(rawStreamUrl) || NetdiskPanRepository.isPanStreamUrl(rawStreamUrl)) &&
+                    cloudRefreshAttempt < 1
+                ) {
+                    if (positionSec > 2.0) pendingResumeSec = positionSec
+                    cloudRefreshAttempt += 1
+                    true
+                } else {
+                    isBuffering = false
+                    toastMessage = "当前线路解码失败，建议切换其他线路"
+                    true
+                }
             }
             runCatching {
                 dataSource = url
@@ -423,6 +437,21 @@ fun IjkPlayerScreen(
             val fetched = DanmakuRepository.fetchDanmaku(movie.title, currentEpIdx)
             danmakuItems = fetched
             toastMessage = if (fetched.isNotEmpty()) "已加载 ${fetched.size} 条弹幕" else "暂未匹配到该集弹幕"
+        }
+    }
+
+    // 夸克/UC 4K 连播预热（IJK 软解模式同样在 65% 或距结束 <60s 时静默转存下一集）
+    val shouldPreResolveNextPan = remember(positionSec, durationSec, isLive) {
+        !isLive && durationSec > 90.0 && (positionSec / durationSec >= 0.65 || (durationSec - positionSec) <= 60.0)
+    }
+    LaunchedEffect(shouldPreResolveNextPan, currentLine, currentEpIdx) {
+        if (shouldPreResolveNextPan) {
+            val epList = currentLine?.episodes ?: emptyList()
+            val pos = epList.indexOfFirst { it.index == currentEpIdx }
+            val nextUrl = if (pos >= 0 && pos + 1 < epList.size) epList[pos + 1].streamUrl else null
+            if (NetdiskPanRepository.isPanStreamUrl(nextUrl)) {
+                NetdiskPanRepository.preResolveNextEpisode(context, nextUrl)
+            }
         }
     }
 
@@ -534,12 +563,18 @@ fun IjkPlayerScreen(
                         val nextEp = if (curPos >= 0) epList.getOrNull(curPos + 1) else null
                         if (nextEp != null && nextEp.streamUrl.isNotBlank()) {
                             prefetchedNextForEp = true
-                            if (WebStreamSniffer.isSniffUrl(nextEp.streamUrl)) {
-                                WebStreamSniffer.prefetch(context, nextEp.streamUrl)
-                            } else {
-                                LocalAdFilterProxy.prefetchNextEpisode(nextEp.streamUrl)
+                            when {
+                                NetdiskPanRepository.isPanStreamUrl(nextEp.streamUrl) -> Unit
+                                CloudDriveRepository.isCloudStreamUrl(nextEp.streamUrl) -> Unit
+                                WebStreamSniffer.isSniffUrl(nextEp.streamUrl) -> {
+                                    WebStreamSniffer.prefetch(context, nextEp.streamUrl)
+                                    toastMessage = "已预加载下一集「${nextEp.title}」"
+                                }
+                                else -> {
+                                    LocalAdFilterProxy.prefetchNextEpisode(nextEp.streamUrl)
+                                    toastMessage = "已预加载下一集「${nextEp.title}」"
+                                }
                             }
-                            toastMessage = "已预加载下一集「${nextEp.title}」"
                         }
                     }
                 }

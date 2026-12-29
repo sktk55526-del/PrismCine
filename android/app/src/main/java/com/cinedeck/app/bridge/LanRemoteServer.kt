@@ -168,16 +168,17 @@ object LanRemoteServer {
                         writeHttp(s, "text/plain; charset=utf-8", "已推送 IPTV 直播源到电视，正在自动更新...")
                     }
                     path.startsWith("/api/cloud") -> {
-                        val url = params["url"].orEmpty().trim()
+                        val form = parseQuery("?$bodyStr").ifEmpty { params }
+                        val url = form["url"].orEmpty().trim()
                         if (url.isEmpty()) {
                             writeHttp(s, "text/plain; charset=utf-8", "请先填写网盘服务器地址")
                         } else {
-                            val name = params["name"].orEmpty().trim().ifBlank { url }
-                            val proto = params["proto"].orEmpty().ifBlank { "alist" }
-                            val user = params["user"].orEmpty().trim()
-                            val pwd = params["pwd"].orEmpty()
-                            val root = params["root"].orEmpty().trim().ifBlank { "/" }
-                            val dirPwd = params["dirPwd"].orEmpty()
+                            val name = form["name"].orEmpty().trim().ifBlank { url }
+                            val proto = form["proto"].orEmpty().ifBlank { "alist" }
+                            val user = form["user"].orEmpty().trim()
+                            val pwd = form["pwd"].orEmpty()
+                            val root = form["root"].orEmpty().trim().ifBlank { "/" }
+                            val dirPwd = form["dirPwd"].orEmpty()
                             _commands.tryEmit(
                                 RemoteCommand.PushCloudMount(
                                     name = name,
@@ -334,7 +335,11 @@ object LanRemoteServer {
                 root: document.getElementById('cRoot').value.trim() || '/',
                 dirPwd: document.getElementById('cDirPwd').value
               });
-              fetch('/api/cloud?'+q.toString()).then(r=>r.text()).then(t=>tip.textContent=t);
+              fetch('/api/cloud', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'},
+                body: q.toString()
+              }).then(r=>r.text()).then(t=>tip.textContent=t);
             }
             function pushSub(){
               const v = document.getElementById('subUrl').value.trim();

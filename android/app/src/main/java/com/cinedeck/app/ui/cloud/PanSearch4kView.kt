@@ -504,7 +504,8 @@ fun PanSearch4kView(
                     if (dirStack.size > 1) {
                         val prev = dirStack.dropLast(1)
                         dirStack = prev
-                        openShareDir(openedShare!!, pdirFid = prev.last().first, stoken = shareStoken)
+                        val prevFid = prev.last().first
+                        openShareDir(openedShare!!, pdirFid = prevFid, stoken = shareStoken, restoreScrollKey = prevFid)
                     } else {
                         openedShare = null
                         dirStack = emptyList()
@@ -667,7 +668,8 @@ fun PanSearch4kView(
                                 if (dirStack.size > 1) {
                                     val prev = dirStack.dropLast(1)
                                     dirStack = prev
-                                    openShareDir(openedShare!!, pdirFid = prev.last().first, stoken = shareStoken)
+                                    val prevFid = prev.last().first
+                                    openShareDir(openedShare!!, pdirFid = prevFid, stoken = shareStoken, restoreScrollKey = prevFid)
                                 } else {
                                     openedShare = null
                                 }

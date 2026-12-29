@@ -316,6 +316,15 @@ object CloudDriveRepository {
 
     fun extractCloudProgressKey(siteKey: String, streamUrl: String): Pair<String, String>? {
         val raw = streamUrl.trim()
+        if (NetdiskPanRepository.isPanStreamUrl(raw)) {
+            val parts = raw.substring(NetdiskPanRepository.PAN_SCHEME.length).split("|")
+            val provId = parts.getOrNull(0)?.trim().orEmpty()
+            val pwdId = parts.getOrNull(1)?.trim().orEmpty()
+            val fid = parts.getOrNull(3)?.trim().orEmpty()
+            if (provId.isNotBlank() && pwdId.isNotBlank() && fid.isNotBlank()) {
+                return "pan_$provId" to "/$pwdId/$fid"
+            }
+        }
         if (isCloudStreamUrl(raw)) {
             val parts = raw.substring(ALIST_SCHEME.length).split("|")
             val mountId = parts.getOrNull(0)?.trim().orEmpty()

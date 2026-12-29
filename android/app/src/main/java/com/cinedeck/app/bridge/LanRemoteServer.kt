@@ -3,8 +3,8 @@ package com.cinedeck.app.bridge
 import android.util.Log
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
@@ -26,6 +26,7 @@ sealed class RemoteCommand {
         val rootPath: String,
         val dirPassword: String = ""
     ) : RemoteCommand()
+    data class PushNetdiskCookie(val providerId: String, val cookie: String) : RemoteCommand()
 }
 
 /**
@@ -80,15 +81,67 @@ object LanRemoteServer {
         return out
     }
 
+    /** Read exact HTTP headers + Content-Length body in BYTES (prevents UTF-8 multibyte hang when using CharArray). */
+    private fun readHttpRequest(input: InputStream): Pair<String, String>? {
+        val headerBuf = ByteArrayOutputStream(1024)
+        var prev3 = 0
+        var prev2 = 0
+        var prev1 = 0
+        while (headerBuf.size() < 16_384) {
+            val b = input.read()
+            if (b == -1) break
+            headerBuf.write(b)
+            if (prev3 == '\r'.code && prev2 == '\n'.code && prev1 == '\r'.code && b == '\n'.code) {
+                break
+            }
+            prev3 = prev2
+            prev2 = prev1
+            prev1 = b
+        }
+        val headerText = headerBuf.toString("UTF-8")
+        if (headerText.isBlank()) return null
+
+        var contentLength = 0
+        headerText.split("\r\n").forEach { line ->
+            if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                contentLength = line.substringAfter(':').trim().toIntOrNull() ?: 0
+            }
+        }
+        val bodyStr = if (contentLength in 1..65_536) {
+            val bodyBytes = ByteArray(contentLength)
+            var totalRead = 0
+            while (totalRead < contentLength) {
+                val n = input.read(bodyBytes, totalRead, contentLength - totalRead)
+                if (n <= 0) break
+                totalRead += n
+            }
+            String(bodyBytes, 0, totalRead, Charsets.UTF_8)
+        } else ""
+        return headerText to bodyStr
+    }
+
     private fun handle(socket: Socket) {
         socket.use { s ->
             runCatching {
                 s.soTimeout = 5000
-                val reader = BufferedReader(InputStreamReader(s.getInputStream()))
-                val reqLine = reader.readLine() ?: return
-                val path = reqLine.split(" ").getOrNull(1) ?: "/"
+                val (headerText, bodyStr) = readHttpRequest(s.getInputStream()) ?: return
+                val reqLine = headerText.substringBefore("\r\n")
+                val reqParts = reqLine.split(" ")
+                val path = reqParts.getOrNull(1) ?: "/"
                 val params = parseQuery(path)
                 when {
+                    path.startsWith("/api/pan_cookie") -> {
+                        val form = parseQuery("?$bodyStr").ifEmpty { params }
+                        val prov = form["provider"].orEmpty().ifBlank { "quark" }
+                        val cookie = form["cookie"].orEmpty().trim()
+                        if (cookie.isEmpty()) {
+                            writeHttp(s, "text/plain; charset=utf-8", "请先粘贴夸克或 UC 的 Cookie")
+                        } else {
+                            _commands.tryEmit(RemoteCommand.PushNetdiskCookie(prov, cookie))
+                            val label = if (prov.equals("uc", true)) "UC 网盘" else "夸克网盘"
+                            writeHttp(s, "text/plain; charset=utf-8", "已推送 $label Cookie 到电视，可直接秒播真 4K！")
+                        }
+                    }
                     path.startsWith("/api/search") -> {
                         val q = params["q"].orEmpty().trim()
                         if (q.isNotEmpty()) _commands.tryEmit(RemoteCommand.Search(q))
@@ -184,6 +237,19 @@ object LanRemoteServer {
             </div>
             <div id="tip"></div>
           </div>
+          <div class="card" id="pan">
+            <h2>推送夸克 / UC Cookie 到电视（盘搜真 4K 秒播）</h2>
+            <div class="row">
+              <select id="panProv">
+                <option value="quark">夸克网盘 (pan.quark.cn)</option>
+                <option value="uc">UC 网盘 (drive.uc.cn)</option>
+              </select>
+            </div>
+            <div class="row">
+              <input id="panCookie" placeholder="粘贴完整 Cookie（如 __pus=...; __puus=...）" />
+            </div>
+            <button class="primary" style="width:100%" onclick="pushPanCookie()">一键推送 Cookie 到电视</button>
+          </div>
           <div class="card" id="cloud">
             <h2>推送 4K 网盘到电视（Alist / OpenList / WebDAV）</h2>
             <div class="row">
@@ -245,6 +311,16 @@ object LanRemoteServer {
               const v = document.getElementById('kw').value.trim();
               if(!v) return;
               fetch('/api/search?q='+encodeURIComponent(v)).then(r=>r.text()).then(t=>tip.textContent=t);
+            }
+            function pushPanCookie(){
+              const cookie = document.getElementById('panCookie').value.trim();
+              if(!cookie){ tip.textContent='请先粘贴夸克或 UC 的 Cookie'; return; }
+              const prov = document.getElementById('panProv').value;
+              fetch('/api/pan_cookie', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'},
+                body: 'provider='+encodeURIComponent(prov)+'&cookie='+encodeURIComponent(cookie)
+              }).then(r=>r.text()).then(t=>tip.textContent=t);
             }
             function pushCloud(){
               const url = document.getElementById('cUrl').value.trim();

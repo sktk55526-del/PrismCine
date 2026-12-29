@@ -48,6 +48,7 @@ import com.cinedeck.app.bridge.UiMovie
 import com.cinedeck.app.ui.theme.CineDeckColors
 import com.cinedeck.app.ui.theme.CinePosterImage
 import com.cinedeck.app.ui.theme.QrCodeImage
+import com.cinedeck.app.ui.theme.TvSharedClickToEditTextField
 import com.cinedeck.app.ui.theme.darkroomButton
 import com.cinedeck.app.ui.theme.darkroomChip
 import com.cinedeck.app.ui.theme.darkroomPanel
@@ -56,13 +57,18 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+private enum class CloudHubMode(val label: String) {
+    PAN_4K("全网盘搜 4K · 夸克/UC"),
+    ALIST_WEBDAV("Alist / WebDAV 挂载")
+}
+
 @Composable
 fun TvCloudDriveContent(
     isPlayerOpen: Boolean = false,
     lanRemoteUrl: String = "",
     onPlayMovie: (UiMovie, Int) -> Unit
 ) {
-    CloudDriveBrowserBody(
+    CloudHubContainer(
         isTv = true,
         isPlayerOpen = isPlayerOpen,
         lanRemoteUrl = lanRemoteUrl,
@@ -74,12 +80,86 @@ fun TvCloudDriveContent(
 fun MobileCloudDriveContent(
     onPlayMovie: (UiMovie, Int) -> Unit
 ) {
-    CloudDriveBrowserBody(
+    CloudHubContainer(
         isTv = false,
         isPlayerOpen = false,
         lanRemoteUrl = "",
         onPlayMovie = onPlayMovie
     )
+}
+
+@Composable
+private fun CloudHubContainer(
+    isTv: Boolean,
+    isPlayerOpen: Boolean,
+    lanRemoteUrl: String,
+    onPlayMovie: (UiMovie, Int) -> Unit
+) {
+    var mode by remember { mutableStateOf(CloudHubMode.PAN_4K) }
+    val panSessionState = remember { PanSearchSessionState() }
+
+    LaunchedEffect(Unit) {
+        LanRemoteServer.commands.collect { cmd ->
+            when (cmd) {
+                is RemoteCommand.PushNetdiskCookie -> mode = CloudHubMode.PAN_4K
+                is RemoteCommand.PushCloudMount -> mode = CloudHubMode.ALIST_WEBDAV
+                else -> Unit
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = if (isTv) 0.dp else 12.dp, vertical = if (isTv) 0.dp else 8.dp),
+        verticalArrangement = Arrangement.spacedBy(if (isTv) 10.dp else 8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            CloudHubMode.entries.forEach { tab ->
+                val selected = mode == tab
+                val shape = RoundedCornerShape(6.dp)
+                val clickMod = if (isTv) {
+                    Modifier.tvFocusClickable(shape = shape, focusScale = 1.04f) { mode = tab }
+                } else {
+                    Modifier.clickable { mode = tab }
+                }
+                Box(
+                    modifier = clickMod
+                        .darkroomChip(selected = selected)
+                        .padding(horizontal = 13.dp, vertical = if (isTv) 8.dp else 7.dp)
+                ) {
+                    Text(
+                        text = tab.label,
+                        color = if (selected) CineDeckColors.AccentGold else CineDeckColors.TextSecondary,
+                        fontSize = if (isTv) 13.sp else 12.5.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                    )
+                }
+            }
+        }
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            when (mode) {
+                CloudHubMode.PAN_4K -> PanSearch4kView(
+                    isTv = isTv,
+                    isPlayerOpen = isPlayerOpen,
+                    lanRemoteUrl = lanRemoteUrl,
+                    sessionState = panSessionState,
+                    onPlayMovie = onPlayMovie
+                )
+                CloudHubMode.ALIST_WEBDAV -> CloudDriveBrowserBody(
+                    isTv = isTv,
+                    isPlayerOpen = isPlayerOpen,
+                    lanRemoteUrl = lanRemoteUrl,
+                    onPlayMovie = onPlayMovie
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -317,9 +397,7 @@ private fun CloudDriveBrowserBody(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = if (isTv) 0.dp else 14.dp, vertical = if (isTv) 0.dp else 10.dp),
+            modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(if (isTv) 12.dp else 9.dp)
         ) {
             // 1) 顶部挂载源切换条 + 操作按钮（TV 单行，手机端自动拆两行防止挤压）
@@ -456,28 +534,39 @@ private fun CloudDriveBrowserBody(
                         tint = CineDeckColors.AccentAmber,
                         modifier = Modifier.size(18.dp)
                     )
-                    OutlinedTextField(
-                        value = searchKeyword,
-                        onValueChange = { searchKeyword = it },
-                        placeholder = {
-                            Text(
-                                "在「${activeMount.name}」全盘搜索 4K 电影 / 剧集名称…",
-                                color = CineDeckColors.TextMuted,
-                                fontSize = 13.sp
-                            )
-                        },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = CineDeckColors.TextPrimary,
-                            unfocusedTextColor = CineDeckColors.TextPrimary,
-                            focusedBorderColor = CineDeckColors.AccentAmber,
-                            unfocusedBorderColor = CineDeckColors.HairlineBorder,
-                            cursorColor = CineDeckColors.AccentAmber
-                        ),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { runSearch(activeMount, searchKeyword) })
-                    )
+                    if (isTv) {
+                        TvSharedClickToEditTextField(
+                            value = searchKeyword,
+                            onValueChange = { searchKeyword = it },
+                            placeholder = "在「${activeMount.name}」全盘搜索 4K 电影 / 剧集名称…",
+                            imeAction = ImeAction.Search,
+                            onImeSubmit = { runSearch(activeMount, searchKeyword) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    } else {
+                        OutlinedTextField(
+                            value = searchKeyword,
+                            onValueChange = { searchKeyword = it },
+                            placeholder = {
+                                Text(
+                                    "在「${activeMount.name}」全盘搜索 4K 电影 / 剧集名称…",
+                                    color = CineDeckColors.TextMuted,
+                                    fontSize = 13.sp
+                                )
+                            },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = CineDeckColors.TextPrimary,
+                                unfocusedTextColor = CineDeckColors.TextPrimary,
+                                focusedBorderColor = CineDeckColors.AccentAmber,
+                                unfocusedBorderColor = CineDeckColors.HairlineBorder,
+                                cursorColor = CineDeckColors.AccentAmber
+                            ),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { runSearch(activeMount, searchKeyword) })
+                        )
+                    }
                     CloudActionBtn(label = "搜索", highlighted = true, isTv = isTv) {
                         runSearch(activeMount, searchKeyword)
                     }
@@ -1195,74 +1284,124 @@ private fun CloudMountEditorDialog(
                 cursorColor = CineDeckColors.AccentAmber
             )
 
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text("显示名称（如：小雅4K / 群晖NAS）") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                colors = fieldColors
-            )
-            OutlinedTextField(
-                value = baseUrl,
-                onValueChange = { baseUrl = it; testResult = null },
-                label = { Text("服务器地址（如 http://192.168.1.10:5678）") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                colors = fieldColors
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(
-                    value = rootPath,
-                    onValueChange = { rootPath = it },
-                    label = { Text("起始路径") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                    colors = fieldColors
-                )
-                OutlinedTextField(
-                    value = username,
-                    onValueChange = { username = it },
-                    label = { Text("账号（公开站留空）") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                    colors = fieldColors
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    label = { Text("登录密码 / Token") },
-                    singleLine = true,
-                    visualTransformation = if (showPwd) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        val toggleMod = if (isTv) {
-                            Modifier.tvFocusClickable(shape = RoundedCornerShape(4.dp)) { showPwd = !showPwd }
-                        } else {
-                            Modifier.clickable { showPwd = !showPwd }
-                        }
-                        Box(modifier = toggleMod.padding(horizontal = 8.dp, vertical = 4.dp)) {
-                            Text(
-                                text = if (showPwd) "隐藏" else "显示",
-                                color = CineDeckColors.AccentAmber,
-                                fontSize = 11.5.sp
+            if (isTv) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TvSharedClickToEditTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        placeholder = "显示名称（如：小雅4K / 群晖NAS）",
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    TvSharedClickToEditTextField(
+                        value = baseUrl,
+                        onValueChange = { baseUrl = it; testResult = null },
+                        placeholder = "服务器地址（如 http://192.168.1.10:5678）",
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        TvSharedClickToEditTextField(
+                            value = rootPath,
+                            onValueChange = { rootPath = it },
+                            placeholder = "起始路径（默认 /）",
+                            modifier = Modifier.weight(1f)
+                        )
+                        TvSharedClickToEditTextField(
+                            value = username,
+                            onValueChange = { username = it },
+                            placeholder = "账号（公开站留空）",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        TvSharedClickToEditTextField(
+                            value = password,
+                            onValueChange = { password = it },
+                            placeholder = "登录密码 / Token（留空可免密）",
+                            maskText = !showPwd,
+                            visualTransformation = if (showPwd) VisualTransformation.None else PasswordVisualTransformation(),
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (protocol == CloudDriveProtocol.ALIST) {
+                            TvSharedClickToEditTextField(
+                                value = dirPassword,
+                                onValueChange = { dirPassword = it },
+                                placeholder = "目录密码（可选）",
+                                maskText = !showPwd,
+                                visualTransformation = if (showPwd) VisualTransformation.None else PasswordVisualTransformation(),
+                                modifier = Modifier.weight(0.75f)
                             )
                         }
-                    },
-                    modifier = Modifier.weight(1f),
+                    }
+                }
+            } else {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("显示名称（如：小雅4K / 群晖NAS）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
                     colors = fieldColors
                 )
-                if (protocol == CloudDriveProtocol.ALIST) {
+                OutlinedTextField(
+                    value = baseUrl,
+                    onValueChange = { baseUrl = it; testResult = null },
+                    label = { Text("服务器地址（如 http://192.168.1.10:5678）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = fieldColors
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedTextField(
-                        value = dirPassword,
-                        onValueChange = { dirPassword = it },
-                        label = { Text("目录密码（可选）") },
+                        value = rootPath,
+                        onValueChange = { rootPath = it },
+                        label = { Text("起始路径") },
                         singleLine = true,
-                        visualTransformation = if (showPwd) VisualTransformation.None else PasswordVisualTransformation(),
-                        modifier = Modifier.weight(0.75f),
+                        modifier = Modifier.weight(1f),
                         colors = fieldColors
                     )
+                    OutlinedTextField(
+                        value = username,
+                        onValueChange = { username = it },
+                        label = { Text("账号（公开站留空）") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        colors = fieldColors
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text("登录密码 / Token") },
+                        singleLine = true,
+                        visualTransformation = if (showPwd) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            Box(
+                                modifier = Modifier
+                                    .clickable { showPwd = !showPwd }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = if (showPwd) "隐藏" else "显示",
+                                    color = CineDeckColors.AccentAmber,
+                                    fontSize = 11.5.sp
+                                )
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = fieldColors
+                    )
+                    if (protocol == CloudDriveProtocol.ALIST) {
+                        OutlinedTextField(
+                            value = dirPassword,
+                            onValueChange = { dirPassword = it },
+                            label = { Text("目录密码（可选）") },
+                            singleLine = true,
+                            visualTransformation = if (showPwd) VisualTransformation.None else PasswordVisualTransformation(),
+                            modifier = Modifier.weight(0.75f),
+                            colors = fieldColors
+                        )
+                    }
                 }
             }
 

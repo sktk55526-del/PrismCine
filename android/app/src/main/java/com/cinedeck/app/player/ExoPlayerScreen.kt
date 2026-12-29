@@ -86,6 +86,7 @@ import com.cinedeck.app.bridge.CloudDriveRepository
 import com.cinedeck.app.bridge.DeviceAdaptationProfile
 import com.cinedeck.app.bridge.IptvRepository
 import com.cinedeck.app.bridge.LanRemoteServer
+import com.cinedeck.app.bridge.NetdiskPanRepository
 import com.cinedeck.app.bridge.RemoteCommand
 import com.cinedeck.app.bridge.UiMovie
 import com.cinedeck.app.bridge.UiPlayLine
@@ -290,14 +291,17 @@ fun ExoPlayerScreen(
         ?: currentLine?.episodes?.getOrNull((currentEpIdx - 1).coerceAtLeast(0))
         ?: currentLine?.episodes?.firstOrNull()
     val rawStreamUrl = currentEpisode?.streamUrl?.trim().orEmpty()
-    val needsAsyncResolve = WebStreamSniffer.isSniffUrl(rawStreamUrl) || CloudDriveRepository.isCloudStreamUrl(rawStreamUrl)
+    val needsAsyncResolve = WebStreamSniffer.isSniffUrl(rawStreamUrl) ||
+        CloudDriveRepository.isCloudStreamUrl(rawStreamUrl) ||
+        NetdiskPanRepository.isPanStreamUrl(rawStreamUrl)
     var resolvedRawUrl by remember(rawStreamUrl) {
         mutableStateOf(if (needsAsyncResolve) "" else rawStreamUrl)
     }
     var isSniffing by remember(rawStreamUrl) {
         mutableStateOf(needsAsyncResolve)
     }
-    LaunchedEffect(rawStreamUrl) {
+    var cloudRefreshAttempt by remember(rawStreamUrl) { mutableIntStateOf(0) }
+    LaunchedEffect(rawStreamUrl, cloudRefreshAttempt) {
         if (activeSubtitleUrl == autoCloudSubtitleUrl) {
             activeSubtitleUrl = null
             autoCloudSubtitleUrl = null
@@ -318,7 +322,7 @@ fun ExoPlayerScreen(
         } else if (CloudDriveRepository.isCloudStreamUrl(rawStreamUrl)) {
             isSniffing = true
             isBuffering = true
-            toastMessage = "正在获取网盘原画直链…"
+            toastMessage = if (cloudRefreshAttempt > 0) "网盘直链已过期，正在自动续签…" else "正在获取网盘原画直链…"
             val cloudRes = CloudDriveRepository.resolveCloudStream(context, rawStreamUrl)
             isSniffing = false
             if (cloudRes != null && cloudRes.playableRawUrl.isNotBlank()) {
@@ -331,6 +335,26 @@ fun ExoPlayerScreen(
                 resolvedRawUrl = ""
                 isBuffering = false
                 toastMessage = "网盘直链获取失败，请检查 Alist 服务或 Token"
+            }
+        } else if (NetdiskPanRepository.isPanStreamUrl(rawStreamUrl)) {
+            isSniffing = true
+            isBuffering = true
+            toastMessage = if (cloudRefreshAttempt > 0) "4K 直链已过期，正在自动重拉续播…" else "正在秒转存并提取 4K 原画直链…"
+            if (cloudRefreshAttempt > 0) {
+                NetdiskPanRepository.invalidateResolveCache(rawStreamUrl)
+            }
+            val panRes = NetdiskPanRepository.resolvePanStream(context, rawStreamUrl)
+            isSniffing = false
+            if (!panRes.playableRawUrl.isNullOrBlank()) {
+                resolvedRawUrl = panRes.playableRawUrl
+                if (!panRes.subtitleUrl.isNullOrBlank() && activeSubtitleUrl.isNullOrBlank()) {
+                    activeSubtitleUrl = panRes.subtitleUrl
+                    autoCloudSubtitleUrl = panRes.subtitleUrl
+                }
+            } else {
+                resolvedRawUrl = ""
+                isBuffering = false
+                toastMessage = panRes.errorMessage ?: "夸克/UC 4K 直链获取失败"
             }
         } else {
             isSniffing = false
@@ -421,7 +445,12 @@ fun ExoPlayerScreen(
             return@LaunchedEffect
         }
         isBuffering = true
-        httpFactory.setDefaultRequestProperties(parsedStreamParts.second)
+        val defaultUa = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36"
+        val customUa = parsedStreamParts.second.entries
+            .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
+        val otherHeaders = parsedStreamParts.second.filterKeys { !it.equals("User-Agent", ignoreCase = true) }
+        httpFactory.setUserAgent(customUa ?: defaultUa)
+        httpFactory.setDefaultRequestProperties(otherHeaders)
         val builder = MediaItem.Builder().setUri(Uri.parse(streamUrl))
         if (streamUrl.contains(".m3u8", ignoreCase = true) || streamUrl.contains("/m3u8?", ignoreCase = true)) {
             builder.setMimeType(MimeTypes.APPLICATION_M3U8)
@@ -494,6 +523,21 @@ fun ExoPlayerScreen(
             val fetched = DanmakuRepository.fetchDanmaku(movie.title, currentEpIdx)
             danmakuItems = fetched
             toastMessage = if (fetched.isNotEmpty()) "已加载 ${fetched.size} 条弹幕" else "暂未匹配到该集弹幕"
+        }
+    }
+
+    // 夸克/UC 4K 连播预热：当前集播到后半段（>65% 或距结束 <60s）时后台静默提前转存下一集，实现 0 秒无缝连播
+    val shouldPreResolveNextPan = remember(positionSec, durationSec, isLive) {
+        !isLive && durationSec > 90.0 && (positionSec / durationSec >= 0.65 || (durationSec - positionSec) <= 60.0)
+    }
+    LaunchedEffect(shouldPreResolveNextPan, currentLine, currentEpIdx) {
+        if (shouldPreResolveNextPan) {
+            val epList = currentLine?.episodes ?: emptyList()
+            val pos = epList.indexOfFirst { it.index == currentEpIdx }
+            val nextUrl = if (pos >= 0 && pos + 1 < epList.size) epList[pos + 1].streamUrl else null
+            if (NetdiskPanRepository.isPanStreamUrl(nextUrl)) {
+                NetdiskPanRepository.preResolveNextEpisode(context, nextUrl)
+            }
         }
     }
 
@@ -736,6 +780,15 @@ fun ExoPlayerScreen(
                     exoPlayer.seekToDefaultPosition()
                     exoPlayer.prepare()
                     toastMessage = "直播流波动，已自动重新对齐最新画面"
+                    return
+                }
+                // 网盘 4K 直链暂停过久过期（403/410/IO 错误）时，自动静默续签新鲜直链并跳回原进度
+                if (
+                    (CloudDriveRepository.isCloudStreamUrl(rawStreamUrl) || NetdiskPanRepository.isPanStreamUrl(rawStreamUrl)) &&
+                    cloudRefreshAttempt < 1
+                ) {
+                    if (positionSec > 2.0) pendingResumeSec = positionSec
+                    cloudRefreshAttempt += 1
                     return
                 }
                 // 优先自动无缝切换当前频道/影片的最快备用线路（直播+点播双支持）

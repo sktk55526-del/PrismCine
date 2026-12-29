@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.cinedeck.app.bridge.CloudDriveRepository
 import com.cinedeck.app.bridge.IptvRepository
+import com.cinedeck.app.bridge.NetdiskPanRepository
 import com.cinedeck.app.bridge.LanRemoteServer
 import com.cinedeck.app.bridge.RemoteCommand
 import com.cinedeck.app.bridge.UiMovie
@@ -183,7 +184,9 @@ fun IjkPlayerScreen(
         ?: currentLine?.episodes?.getOrNull((currentEpIdx - 1).coerceAtLeast(0))
         ?: currentLine?.episodes?.firstOrNull()
     val rawStreamUrl = currentEpisode?.streamUrl?.trim().orEmpty()
-    val needsAsyncResolve = WebStreamSniffer.isSniffUrl(rawStreamUrl) || CloudDriveRepository.isCloudStreamUrl(rawStreamUrl)
+    val needsAsyncResolve = WebStreamSniffer.isSniffUrl(rawStreamUrl) ||
+        CloudDriveRepository.isCloudStreamUrl(rawStreamUrl) ||
+        NetdiskPanRepository.isPanStreamUrl(rawStreamUrl)
     var resolvedRawUrl by remember(rawStreamUrl) {
         mutableStateOf(if (needsAsyncResolve) "" else rawStreamUrl)
     }
@@ -216,6 +219,19 @@ fun IjkPlayerScreen(
                 resolvedRawUrl = ""
                 isBuffering = false
                 toastMessage = "网盘直链获取失败，请检查 Alist 服务或 Token"
+            }
+        } else if (NetdiskPanRepository.isPanStreamUrl(rawStreamUrl)) {
+            isSniffing = true
+            isBuffering = true
+            toastMessage = "正在秒转存并提取 4K 原画直链…"
+            val panRes = NetdiskPanRepository.resolvePanStream(context, rawStreamUrl)
+            isSniffing = false
+            if (!panRes.playableRawUrl.isNullOrBlank()) {
+                resolvedRawUrl = panRes.playableRawUrl
+            } else {
+                resolvedRawUrl = ""
+                isBuffering = false
+                toastMessage = panRes.errorMessage ?: "夸克/UC 4K 直链获取失败"
             }
         } else {
             isSniffing = false
@@ -277,9 +293,13 @@ fun IjkPlayerScreen(
             // 广电直播 MPEG-TS 流需要足够探测窗口才能完整识别 MP2 / AC-3 / E-AC-3 音轨
             setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "probesize", if (isLive) 1_048_576L else 409_600L)
             setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "analyzeduration", if (isLive) 1_500_000L else 600_000L)
-            setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "user_agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36")
-            if (parsedStreamParts.second.isNotEmpty()) {
-                val hdrStr = parsedStreamParts.second.entries.joinToString("\r\n") { "${it.key}: ${it.value}" } + "\r\n"
+            val defaultUa = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36"
+            val customUa = parsedStreamParts.second.entries
+                .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
+            setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "user_agent", customUa ?: defaultUa)
+            val extraHdrs = parsedStreamParts.second.filterKeys { !it.equals("User-Agent", ignoreCase = true) }
+            if (extraHdrs.isNotEmpty()) {
+                val hdrStr = extraHdrs.entries.joinToString("\r\n") { "${it.key}: ${it.value}" } + "\r\n"
                 setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "headers", hdrStr)
             }
             setAudioStreamType(AudioManager.STREAM_MUSIC)

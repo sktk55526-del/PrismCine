@@ -62,6 +62,8 @@ import com.cinedeck.app.bridge.DeviceAdaptationProfile
 import com.cinedeck.app.bridge.IptvChannel
 import com.cinedeck.app.bridge.IptvRepository
 import com.cinedeck.app.bridge.LanRemoteServer
+import com.cinedeck.app.bridge.NetdiskPanRepository
+import com.cinedeck.app.bridge.NetdiskProvider
 import com.cinedeck.app.bridge.RemoteCommand
 import com.cinedeck.app.bridge.UiCategory
 import com.cinedeck.app.bridge.UiEpisode
@@ -265,6 +267,14 @@ fun TvAppShell(
                             rootPath = cmd.rootPath,
                             dirPassword = cmd.dirPassword
                         )
+                    )
+                    navState.navigateTo(TvTab.Cloud)
+                }
+                is RemoteCommand.PushNetdiskCookie -> {
+                    NetdiskPanRepository.saveCookie(
+                        context,
+                        NetdiskProvider.fromId(cmd.providerId),
+                        cmd.cookie
                     )
                     navState.navigateTo(TvTab.Cloud)
                 }

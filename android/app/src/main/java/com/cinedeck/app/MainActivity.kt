@@ -30,6 +30,7 @@ import kotlinx.coroutines.delay
 import com.cinedeck.app.bridge.CineDeckRepository
 import com.cinedeck.app.bridge.CloudDriveRepository
 import com.cinedeck.app.bridge.LanRemoteServer
+import com.cinedeck.app.bridge.NetdiskPanRepository
 import com.cinedeck.app.bridge.TvDeviceProfiler
 import com.cinedeck.app.bridge.UiMovie
 import com.cinedeck.app.bridge.UiPlayLine
@@ -151,25 +152,32 @@ class MainActivity : ComponentActivity() {
                         ?.find { it.index == playing.second }?.streamUrl
                         ?: activeLines.firstOrNull()?.episodes?.getOrNull((playing.second - 1).coerceAtLeast(0))?.streamUrl
                         ?: ""
+                    val isFirstEpCloud = isCloud ||
+                        CloudDriveRepository.isCloudStreamUrl(firstEpStreamUrl) ||
+                        NetdiskPanRepository.isPanStreamUrl(firstEpStreamUrl)
                     val initialPos = when {
                         isLive -> 0L
-                        isCloud -> CloudDriveRepository.getCloudProgressSec(applicationContext, playing.first.siteKey, firstEpStreamUrl)
+                        isFirstEpCloud -> CloudDriveRepository.getCloudProgressSec(applicationContext, playing.first.siteKey, firstEpStreamUrl)
                         else -> repo.getSavedProgressSec(playing.first, playing.second)
                     }
                     val seriesIntro = if (isLive) 0L else repo.getSeriesSkipIntro(playing.first.title)
                     val seriesOutro = if (isLive) 0L else repo.getSeriesSkipOutro(playing.first.title)
-                    val crossLoader: (suspend () -> List<UiPlayLine>)? = if (isLive || isCloud) null else {
+                    val crossLoader: (suspend () -> List<UiPlayLine>)? = if (isLive || isFirstEpCloud) null else {
                         { repo.loadCrossSiteLines(playing.first, activeLines) }
                     }
                     val saveProgressCallback: (Int, Long, Long) -> Unit = { ep, pos, dur ->
                         tvNavState.selectedEpisode = ep
-                        if (isCloud) {
-                            val epUrl = activeLines.firstOrNull()?.episodes
-                                ?.find { it.index == ep }?.streamUrl
-                                ?: activeLines.firstOrNull()?.episodes?.getOrNull((ep - 1).coerceAtLeast(0))?.streamUrl
-                                ?: firstEpStreamUrl
+                        val epUrl = activeLines.firstOrNull()?.episodes
+                            ?.find { it.index == ep }?.streamUrl
+                            ?: activeLines.firstOrNull()?.episodes?.getOrNull((ep - 1).coerceAtLeast(0))?.streamUrl
+                            ?: firstEpStreamUrl
+                        val epIsCloud = isCloud ||
+                            CloudDriveRepository.isCloudStreamUrl(epUrl) ||
+                            NetdiskPanRepository.isPanStreamUrl(epUrl)
+                        if (epIsCloud) {
                             CloudDriveRepository.saveCloudProgress(applicationContext, playing.first.siteKey, epUrl, pos, dur)
-                        } else {
+                        }
+                        if (!isCloud) {
                             repo.saveWatchProgress(playing.first, ep, pos, dur)
                         }
                     }

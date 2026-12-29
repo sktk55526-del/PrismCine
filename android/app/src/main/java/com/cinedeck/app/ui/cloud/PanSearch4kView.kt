@@ -7,8 +7,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,7 +20,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -24,7 +27,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -43,6 +48,7 @@ import com.cinedeck.app.bridge.LanRemoteServer
 import com.cinedeck.app.bridge.NetdiskPanRepository
 import com.cinedeck.app.bridge.NetdiskProvider
 import com.cinedeck.app.bridge.PanAccountInfo
+import com.cinedeck.app.bridge.PanCatalogItem
 import com.cinedeck.app.bridge.PanSearchResult
 import com.cinedeck.app.bridge.PanShareFile
 import com.cinedeck.app.bridge.RemoteCommand
@@ -60,15 +66,20 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * 保活状态容器：切换「全网盘搜 4K / Alist」子页签时保留搜索词、搜索结果与已展开目录，不重复发请求。
+ * 保活状态容器：切换「全网盘搜 4K / Alist」子页签时保留海报墙分类、翻页数据与当前打开的 4K 详情页，不重复请求。
  */
 class PanSearchSessionState {
-    var query by mutableStateOf("流浪地球")
+    var selectedCategoryId by mutableStateOf(NetdiskPanRepository.catalogCategories.first().id)
+    var catalogItems by mutableStateOf<List<PanCatalogItem>>(emptyList())
+    var catalogPage by mutableIntStateOf(1)
+    var hasLoadedCatalog by mutableStateOf(false)
+    var lastOpenedPosterId by mutableStateOf<String?>(null)
+
+    var query by mutableStateOf("")
+    var activeMovie by mutableStateOf<PanCatalogItem?>(null)
     var searchResults by mutableStateOf<List<PanSearchResult>>(emptyList())
     var searchLatencyMs by mutableIntStateOf(0)
-    var filterProvider by mutableStateOf<NetdiskProvider?>(null)
-    var hasInitialized by mutableStateOf(false)
-    var openedShare by mutableStateOf<PanSearchResult?>(null)
+    var activeShareIdx by mutableIntStateOf(0)
     var shareTitle by mutableStateOf("")
     var shareStoken by mutableStateOf("")
     var dirStack by mutableStateOf<List<Pair<String, String>>>(emptyList())
@@ -76,7 +87,9 @@ class PanSearchSessionState {
 }
 
 /**
- * 路线 A · 全网盘搜 4K（夸克 / UC 秒转存原画直连）主界面，兼容 TV 遥控焦点与手机触控。
+ * 4K 网盘点播片库 + 详情选集矩阵（与「片库 / 详情页」完全统一的视觉与遥控交互）：
+ * - 第一层：5 列 4K 分类海报墙（热门电影 / 豆瓣高分 / 热播剧集 / 国产热剧 / 热门动漫 / 科幻大片 / 纪录片 / 热门综艺），支持无限翻页与搜片/粘贴分享链接
+ * - 第二层：点击任意海报或搜索片名直接进入「4K 网盘详情页」，上方自动把盘搜结果排成「网盘 4K 线路」，下方自动展开为「5 列选集矩阵」，点集即秒转存真 4K 原画直连
  */
 @Composable
 fun PanSearch4kView(
@@ -89,6 +102,37 @@ fun PanSearch4kView(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    var selectedCategoryId by remember(sessionState) {
+        object : MutableState<String> {
+            override var value: String
+                get() = sessionState.selectedCategoryId
+                set(v) { sessionState.selectedCategoryId = v }
+            override fun component1() = value
+            override fun component2(): (String) -> Unit = { value = it }
+        }
+    }
+    var catalogItems by remember(sessionState) {
+        object : MutableState<List<PanCatalogItem>> {
+            override var value: List<PanCatalogItem>
+                get() = sessionState.catalogItems
+                set(v) { sessionState.catalogItems = v }
+            override fun component1() = value
+            override fun component2(): (List<PanCatalogItem>) -> Unit = { value = it }
+        }
+    }
+    var catalogPage by remember(sessionState) {
+        object : MutableState<Int> {
+            override var value: Int
+                get() = sessionState.catalogPage
+                set(v) { sessionState.catalogPage = v }
+            override fun component1() = value
+            override fun component2(): (Int) -> Unit = { value = it }
+        }
+    }
+    var isLoadingCatalog by remember { mutableStateOf(false) }
+    var isLoadingMoreCatalog by remember { mutableStateOf(false) }
+    var catalogError by remember { mutableStateOf<String?>(null) }
+
     var query by remember(sessionState) {
         object : MutableState<String> {
             override var value: String
@@ -96,6 +140,15 @@ fun PanSearch4kView(
                 set(v) { sessionState.query = v }
             override fun component1() = value
             override fun component2(): (String) -> Unit = { value = it }
+        }
+    }
+    var activeMovie by remember(sessionState) {
+        object : MutableState<PanCatalogItem?> {
+            override var value: PanCatalogItem?
+                get() = sessionState.activeMovie
+                set(v) { sessionState.activeMovie = v }
+            override fun component1() = value
+            override fun component2(): (PanCatalogItem?) -> Unit = { value = it }
         }
     }
     var searchResults by remember(sessionState) {
@@ -107,8 +160,6 @@ fun PanSearch4kView(
             override fun component2(): (List<PanSearchResult>) -> Unit = { value = it }
         }
     }
-    var isSearching by remember { mutableStateOf(false) }
-    var searchError by remember { mutableStateOf<String?>(null) }
     var searchLatencyMs by remember(sessionState) {
         object : MutableState<Int> {
             override var value: Int
@@ -118,24 +169,13 @@ fun PanSearch4kView(
             override fun component2(): (Int) -> Unit = { value = it }
         }
     }
-    var filterProvider by remember(sessionState) {
-        object : MutableState<NetdiskProvider?> {
-            override var value: NetdiskProvider?
-                get() = sessionState.filterProvider
-                set(v) { sessionState.filterProvider = v }
+    var activeShareIdx by remember(sessionState) {
+        object : MutableState<Int> {
+            override var value: Int
+                get() = sessionState.activeShareIdx
+                set(v) { sessionState.activeShareIdx = v }
             override fun component1() = value
-            override fun component2(): (NetdiskProvider?) -> Unit = { value = it }
-        }
-    }
-
-    // 展开某条分享后的目录状态（支持多级子目录返回栈 + 滚动位置记忆）
-    var openedShare by remember(sessionState) {
-        object : MutableState<PanSearchResult?> {
-            override var value: PanSearchResult?
-                get() = sessionState.openedShare
-                set(v) { sessionState.openedShare = v }
-            override fun component1() = value
-            override fun component2(): (PanSearchResult?) -> Unit = { value = it }
+            override fun component2(): (Int) -> Unit = { value = it }
         }
     }
     var shareTitle by remember(sessionState) {
@@ -174,38 +214,44 @@ fun PanSearch4kView(
             override fun component2(): (List<PanShareFile>) -> Unit = { value = it }
         }
     }
+
+    var isSearchingLines by remember { mutableStateOf(false) }
+    var lineSearchError by remember { mutableStateOf<String?>(null) }
     var isLoadingShare by remember { mutableStateOf(false) }
     var shareError by remember { mutableStateOf<String?>(null) }
 
-    val searchListState = rememberLazyListState()
-    val shareListState = rememberLazyListState()
-    val shareScrollMemory = remember { mutableStateMapOf<String, Int>() }
-
-    // 账号 Cookie 状态 & 配置弹窗
     var hasQuarkCookie by remember { mutableStateOf(NetdiskPanRepository.getCookie(context, NetdiskProvider.QUARK).isNotBlank()) }
     var hasUcCookie by remember { mutableStateOf(NetdiskPanRepository.getCookie(context, NetdiskProvider.UC).isNotBlank()) }
     var showAccountDialog by remember { mutableStateOf(false) }
     var accountDialogNotice by remember { mutableStateOf<String?>(null) }
+    var pendingPlayAfterCookie by remember { mutableStateOf<(() -> Unit)?>(null) }
 
-    var searchJob by remember { mutableStateOf<Job?>(null) }
+    var catalogJob by remember { mutableStateOf<Job?>(null) }
+    var detailJob by remember { mutableStateOf<Job?>(null) }
     var shareJob by remember { mutableStateOf<Job?>(null) }
-    var panProgressMap by remember(openedShare?.provider?.id) {
+
+    val catalogGridState = rememberLazyGridState()
+    val restorePosterFocus = remember { FocusRequester() }
+    var pendingRestorePosterFocus by remember { mutableStateOf(false) }
+
+    val currentShare = searchResults.getOrNull(activeShareIdx)
+    var panProgressMap by remember(currentShare?.provider?.id) {
         mutableStateOf(
-            openedShare?.let {
+            currentShare?.let {
                 CloudDriveRepository.loadMountProgressMap(context, "pan_${it.provider.id}")
             } ?: emptyMap()
         )
     }
 
-    // 播放结束返回分享列表时立刻刷新断点续播进度徽章
-    LaunchedEffect(isPlayerOpen, openedShare?.provider?.id) {
-        val share = openedShare
+    // 播放结束返回详情页立刻刷新续播进度徽章
+    LaunchedEffect(isPlayerOpen, currentShare?.provider?.id) {
+        val share = currentShare
         if (!isPlayerOpen && share != null) {
             panProgressMap = CloudDriveRepository.loadMountProgressMap(context, "pan_${share.provider.id}")
         }
     }
 
-    // 监听手机局域网推送来的 Cookie，立刻刷新状态并提示
+    // 监听手机局域网推送来的 Cookie，立刻刷新状态
     LaunchedEffect(Unit) {
         LanRemoteServer.commands.collect { cmd ->
             if (cmd is RemoteCommand.PushNetdiskCookie) {
@@ -218,37 +264,54 @@ fun PanSearch4kView(
         }
     }
 
-    fun triggerSearch(kw: String) {
-        val clean = kw.trim()
-        if (clean.isBlank()) return
-        query = clean
-        openedShare = null
-        dirStack = emptyList()
-        shareJob?.cancel()
-        searchJob?.cancel()
-        searchJob = scope.launch {
-            isSearching = true
-            searchError = null
-            val res = NetdiskPanRepository.searchNetdisk4k(context, clean)
-            isSearching = false
-            searchLatencyMs = res.latencyMs
-            if (res.errorMessage != null) {
-                searchError = res.errorMessage
-                searchResults = emptyList()
+    fun loadCatalogCategory(catId: String) {
+        val cat = NetdiskPanRepository.catalogCategories.firstOrNull { it.id == catId }
+            ?: NetdiskPanRepository.catalogCategories.first()
+        selectedCategoryId = cat.id
+        catalogJob?.cancel()
+        catalogJob = scope.launch {
+            isLoadingCatalog = true
+            isLoadingMoreCatalog = false
+            catalogError = null
+            catalogPage = 1
+            val list = NetdiskPanRepository.loadPanCatalog(cat, page = 1)
+            isLoadingCatalog = false
+            if (list.isEmpty()) {
+                catalogError = "4K 片单暂时加载失败，可直接用上方搜索框搜片名"
             } else {
-                searchResults = res.results
+                catalogItems = list
+                runCatching { catalogGridState.scrollToItem(0) }
             }
         }
     }
 
-    fun openShareDir(
+    fun loadMoreCatalog() {
+        if (isLoadingCatalog || isLoadingMoreCatalog) return
+        val cat = NetdiskPanRepository.catalogCategories.firstOrNull { it.id == selectedCategoryId } ?: return
+        val nextPage = catalogPage + 1
+        scope.launch {
+            isLoadingMoreCatalog = true
+            val more = NetdiskPanRepository.loadPanCatalog(cat, page = nextPage)
+            isLoadingMoreCatalog = false
+            if (more.isNotEmpty()) {
+                val existing = catalogItems.map { it.id }.toHashSet()
+                val appended = more.filter { existing.add(it.id) }
+                if (appended.isNotEmpty()) {
+                    catalogItems = catalogItems + appended
+                    catalogPage = nextPage
+                }
+            }
+        }
+    }
+
+    fun openShareLevel(
         share: PanSearchResult,
+        shareIdx: Int,
         pdirFid: String = "0",
         stoken: String = "",
-        pushName: String? = null,
-        restoreScrollKey: String? = null
+        pushName: String? = null
     ) {
-        openedShare = share
+        activeShareIdx = shareIdx
         shareJob?.cancel()
         shareJob = scope.launch {
             isLoadingShare = true
@@ -268,133 +331,236 @@ fun PanSearch4kView(
             } else {
                 shareStoken = res.stoken
                 if (pdirFid == "0") {
-                    shareTitle = res.shareTitle.ifBlank { share.title }
+                    shareTitle = res.shareTitle.ifBlank { activeMovie?.title ?: share.title }
                     dirStack = listOf("0" to shareTitle)
                 } else if (pushName != null) {
                     dirStack = dirStack + (pdirFid to pushName)
                 }
                 shareFiles = res.files
                 panProgressMap = CloudDriveRepository.loadMountProgressMap(context, "pan_${share.provider.id}")
-                val targetScroll = restoreScrollKey?.let { shareScrollMemory[it] } ?: 0
-                runCatching { shareListState.scrollToItem(targetScroll) }
             }
         }
     }
 
-    // 仅首次打开自动搜索热门 4K 词，切回子页签时直接保留结果不重复请求
+    /** 进入某部影片的 4K 网盘点播详情页：自动盘搜线路 -> 自动找到第一条有视频的 4K 分享并展开选集 */
+    fun openMovieDetail(item: PanCatalogItem, rawSearchText: String = item.title) {
+        sessionState.lastOpenedPosterId = item.id
+        activeMovie = item
+        searchResults = emptyList()
+        activeShareIdx = 0
+        shareFiles = emptyList()
+        dirStack = emptyList()
+        shareStoken = ""
+        shareTitle = item.title
+        lineSearchError = null
+        shareError = null
+
+        shareJob?.cancel()
+        detailJob?.cancel()
+        detailJob = scope.launch {
+            isSearchingLines = true
+            val res = NetdiskPanRepository.searchNetdisk4k(context, rawSearchText)
+            isSearchingLines = false
+            searchLatencyMs = res.latencyMs
+            if (res.errorMessage != null && res.results.isEmpty()) {
+                lineSearchError = res.errorMessage
+                return@launch
+            }
+            if (res.results.isEmpty()) {
+                lineSearchError = "暂未搜到「${item.title}」的夸克/UC 4K 网盘资源，可换个关键词重试"
+                return@launch
+            }
+
+            // 如果是从搜索框直接搜的片名，自动用豆瓣匹配到的官方海报补全左栏海报
+            val matchedPoster = res.results.firstOrNull { it.posterUrl.isNotBlank() }?.posterUrl.orEmpty()
+            if (item.posterUrl.isBlank() && matchedPoster.isNotBlank()) {
+                activeMovie = item.copy(posterUrl = matchedPoster)
+            }
+
+            // 按片名相关度 + 4K/杜比画质评分排序，让最准最清晰的线路排在最前面
+            val normTitle = item.title.lowercase().replace(Regex("""[\s:：·\-—_()（）《》\[\]【】]"""), "")
+            val sortedShares = res.results.sortedByDescending { r ->
+                val nr = r.title.lowercase().replace(Regex("""[\s:：·\-—_()（）《》\[\]【】]"""), "")
+                val bonus = if (normTitle.length >= 2 && nr.contains(normTitle)) 100 else 0
+                val quality = when {
+                    r.qualityBadge.startsWith("4K") -> 50
+                    r.qualityBadge == "2K" -> 20
+                    else -> 0
+                }
+                bonus + quality + if (r.provider == NetdiskProvider.QUARK) 5 else 0
+            }
+            searchResults = sortedShares
+
+            // 自动展开前 3 条里第一条可用且含可播视频（或子目录）的分享，省去点到失效链接的麻烦
+            isLoadingShare = true
+            var opened = false
+            val maxAutoProbe = minOf(sortedShares.size, 3)
+            for (idx in 0 until maxAutoProbe) {
+                val cand = sortedShares[idx]
+                val br = NetdiskPanRepository.browseShare(
+                    context = context,
+                    shareUrl = cand.shareUrl,
+                    passcode = cand.passcode,
+                    pdirFid = "0",
+                    existingStoken = "",
+                    autoDescend = true
+                )
+                if (br.errorMessage == null && br.files.any { it.isVideo || it.isDir }) {
+                    activeShareIdx = idx
+                    shareStoken = br.stoken
+                    shareTitle = br.shareTitle.ifBlank { item.title }
+                    dirStack = listOf("0" to shareTitle)
+                    shareFiles = br.files
+                    panProgressMap = CloudDriveRepository.loadMountProgressMap(context, "pan_${cand.provider.id}")
+                    opened = true
+                    break
+                }
+            }
+            isLoadingShare = false
+            if (!opened) {
+                activeShareIdx = 0
+                shareError = "前 $maxAutoProbe 条分享可能已失效，请点击上方其他网盘线路尝试"
+            }
+        }
+    }
+
+    fun submitSearchOrShareLink(raw: String) {
+        val clean = raw.trim()
+        if (clean.isBlank()) return
+        query = clean
+        val isDirectLink = NetdiskProvider.detectFromUrl(clean) != null
+        val displayTitle = if (isDirectLink) {
+            "网盘直达 · ${NetdiskPanRepository.extractPwdId(clean).ifBlank { "4K" }}"
+        } else {
+            clean
+        }
+        val synthetic = PanCatalogItem(
+            id = "search_$clean",
+            title = displayTitle,
+            posterUrl = "",
+            rate = if (isDirectLink) "直链导入" else "4K 盘搜",
+            categoryLabel = "全网盘搜",
+            accentHex = 0xFFD47234L
+        )
+        openMovieDetail(synthetic, rawSearchText = clean)
+    }
+
+    fun playShareFileWithCookieGuard(file: PanShareFile) {
+        val doPlay = {
+            val (movie, startEp) = NetdiskPanRepository.buildPlayableMovie(
+                shareTitle = activeMovie?.title ?: shareTitle,
+                posterUrl = activeMovie?.posterUrl ?: currentShare?.posterUrl.orEmpty(),
+                allFiles = shareFiles,
+                clicked = file
+            )
+            onPlayMovie(movie, startEp)
+        }
+        val cookieNow = NetdiskPanRepository.getCookie(context, file.provider)
+        if (cookieNow.isBlank()) {
+            pendingPlayAfterCookie = doPlay
+            accountDialogNotice = "播放 ${file.provider.label} 真 4K 原画前，请先配置你的 ${file.provider.label} Cookie（手机扫码 10 秒完成，配完自动起播）"
+            showAccountDialog = true
+        } else {
+            doPlay()
+        }
+    }
+
+    // 首次进入自动拉取「热门电影」4K 海报墙，切回子页签不重刷
     LaunchedEffect(Unit) {
-        if (!sessionState.hasInitialized && searchResults.isEmpty()) {
-            sessionState.hasInitialized = true
-            triggerSearch(query)
+        if (!sessionState.hasLoadedCatalog && catalogItems.isEmpty()) {
+            sessionState.hasLoadedCatalog = true
+            loadCatalogCategory(selectedCategoryId)
         }
     }
 
-    // 返回键：先退出分享目录返回搜索结果（并恢复上级滚动位置）
-    BackHandler(enabled = !isPlayerOpen && !showAccountDialog && openedShare != null) {
-        if (dirStack.size > 1 && openedShare != null) {
-            val prevStack = dirStack.dropLast(1)
-            dirStack = prevStack
-            val prevFid = prevStack.last().first
-            openShareDir(openedShare!!, pdirFid = prevFid, stoken = shareStoken, restoreScrollKey = prevFid)
+    // 从详情页返回海报墙后，把 TV 金框精准归还给刚才点进来的那张海报
+    LaunchedEffect(activeMovie, pendingRestorePosterFocus) {
+        if (isTv && activeMovie == null && pendingRestorePosterFocus) {
+            delay(80)
+            runCatching { restorePosterFocus.requestFocus() }
+            pendingRestorePosterFocus = false
+        }
+    }
+
+    // 触底自动翻页加载更多 4K 影片
+    val shouldLoadMoreCatalog by remember(isLoadingCatalog, isLoadingMoreCatalog, activeMovie) {
+        derivedStateOf {
+            if (activeMovie != null || isLoadingCatalog || isLoadingMoreCatalog) false
+            else {
+                val total = catalogGridState.layoutInfo.totalItemsCount
+                val lastVisible = catalogGridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                total > 0 && lastVisible >= total - 10
+            }
+        }
+    }
+    LaunchedEffect(shouldLoadMoreCatalog) {
+        if (shouldLoadMoreCatalog) loadMoreCatalog()
+    }
+
+    // 返回键：详情页先退子目录 -> 退回海报墙（恢复焦点）
+    BackHandler(enabled = !isPlayerOpen && !showAccountDialog && activeMovie != null) {
+        if (dirStack.size > 1 && currentShare != null) {
+            val prev = dirStack.dropLast(1)
+            dirStack = prev
+            openShareLevel(currentShare, activeShareIdx, pdirFid = prev.last().first, stoken = shareStoken)
         } else {
-            openedShare = null
-            dirStack = emptyList()
-            shareFiles = emptyList()
+            activeMovie = null
+            pendingRestorePosterFocus = true
         }
     }
 
-    val filteredResults = remember(searchResults, filterProvider) {
-        if (filterProvider == null) searchResults else searchResults.filter { it.provider == filterProvider }
-    }
-    val visibleShareFiles = remember(shareFiles) {
-        shareFiles.filter { it.isDir || it.isVideo }
-    }
-    val subStems = remember(shareFiles) {
-        shareFiles.filter { it.isSubtitle }.map { it.fileName.substringBeforeLast('.').lowercase() }.toSet()
-    }
-    val videoCntInShare = remember(visibleShareFiles) { visibleShareFiles.count { it.isVideo } }
+    val openedMovie = activeMovie
+    if (openedMovie == null) {
+        // ==================== 视图 1：4K 网盘海报墙片库（与「片库」完全同风格） ====================
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(if (isTv) 10.dp else 8.dp)
+        ) {
+            // 1) 顶部搜索框 + Cookie 配置状态
+            val searchField: @Composable (Modifier) -> Unit = { mod ->
+                if (isTv) {
+                    TvSharedClickToEditTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = "搜全网 4K 片名，或直接粘贴 pan.quark.cn / drive.uc.cn 链接…",
+                        imeAction = ImeAction.Search,
+                        onImeSubmit = { submitSearchOrShareLink(query) },
+                        modifier = mod
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = {
+                            Text(
+                                "搜全网 4K 片名，或粘贴夸克 / UC 分享链接…",
+                                color = CineDeckColors.TextMuted,
+                                fontSize = 12.5.sp
+                            )
+                        },
+                        singleLine = true,
+                        modifier = mod,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = CineDeckColors.TextPrimary,
+                            unfocusedTextColor = CineDeckColors.TextPrimary,
+                            focusedBorderColor = CineDeckColors.AccentAmber,
+                            unfocusedBorderColor = CineDeckColors.HairlineBorder,
+                            cursorColor = CineDeckColors.AccentAmber
+                        ),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { submitSearchOrShareLink(query) })
+                    )
+                }
+            }
 
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(if (isTv) 10.dp else 8.dp)
-    ) {
-        // 1) 顶部搜索栏 + 账号状态按钮（TV 端用 TvSharedClickToEditTextField 防路过自动弹软键盘抢方向键，手机竖屏拆两行防挤压）
-        val searchField: @Composable (Modifier) -> Unit = { mod ->
             if (isTv) {
-                TvSharedClickToEditTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = "搜全网 4K 片名，或粘贴 pan.quark.cn / drive.uc.cn 链接…",
-                    imeAction = ImeAction.Search,
-                    onImeSubmit = { triggerSearch(query) },
-                    modifier = mod
-                )
-            } else {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = {
-                        Text(
-                            "搜全网 4K 片名，或粘贴 pan.quark.cn / drive.uc.cn 链接…",
-                            color = CineDeckColors.TextMuted,
-                            fontSize = 12.5.sp
-                        )
-                    },
-                    singleLine = true,
-                    modifier = mod,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = CineDeckColors.TextPrimary,
-                        unfocusedTextColor = CineDeckColors.TextPrimary,
-                        focusedBorderColor = CineDeckColors.AccentAmber,
-                        unfocusedBorderColor = CineDeckColors.HairlineBorder,
-                        cursorColor = CineDeckColors.AccentAmber
-                    ),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { triggerSearch(query) })
-                )
-            }
-        }
-        if (isTv) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .darkroomPanel(elevated = true)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Search,
-                    contentDescription = null,
-                    tint = CineDeckColors.AccentAmber,
-                    modifier = Modifier.size(18.dp)
-                )
-                searchField(Modifier.weight(1f))
-                PanActionBtn(label = "搜 4K", highlighted = true, isTv = true) {
-                    triggerSearch(query)
-                }
-                PanActionBtn(
-                    label = if (hasQuarkCookie || hasUcCookie) "网盘已登录" else "配置 Cookie",
-                    highlighted = !(hasQuarkCookie || hasUcCookie),
-                    statusGreen = hasQuarkCookie || hasUcCookie,
-                    isTv = true
-                ) {
-                    accountDialogNotice = null
-                    showAccountDialog = true
-                }
-            }
-        } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .darkroomPanel(elevated = true)
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .darkroomPanel(elevated = true)
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Search,
@@ -403,30 +569,64 @@ fun PanSearch4kView(
                         modifier = Modifier.size(18.dp)
                     )
                     searchField(Modifier.weight(1f))
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    PanActionBtn(label = "搜 4K", highlighted = true, isTv = false) {
-                        triggerSearch(query)
+                    PanActionBtn(label = "搜 4K", highlighted = true, isTv = true) {
+                        submitSearchOrShareLink(query)
                     }
                     PanActionBtn(
                         label = if (hasQuarkCookie || hasUcCookie) "网盘已登录" else "配置 Cookie",
                         highlighted = !(hasQuarkCookie || hasUcCookie),
                         statusGreen = hasQuarkCookie || hasUcCookie,
-                        isTv = false
+                        isTv = true
                     ) {
+                        pendingPlayAfterCookie = null
                         accountDialogNotice = null
                         showAccountDialog = true
                     }
                 }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .darkroomPanel(elevated = true)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = null,
+                            tint = CineDeckColors.AccentAmber,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        searchField(Modifier.weight(1f))
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PanActionBtn(label = "搜 4K", highlighted = true, isTv = false) {
+                            submitSearchOrShareLink(query)
+                        }
+                        PanActionBtn(
+                            label = if (hasQuarkCookie || hasUcCookie) "网盘已登录" else "配置 Cookie",
+                            highlighted = !(hasQuarkCookie || hasUcCookie),
+                            statusGreen = hasQuarkCookie || hasUcCookie,
+                            isTv = false
+                        ) {
+                            pendingPlayAfterCookie = null
+                            accountDialogNotice = null
+                            showAccountDialog = true
+                        }
+                    }
+                }
             }
-        }
 
-        // 2) 热门 4K 快捷搜索词 + 网盘类型筛选
-        if (openedShare == null) {
+            // 2) 分类条（与「片库」风格完全一致）
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -437,112 +637,43 @@ fun PanSearch4kView(
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    items(NetdiskPanRepository.hot4kKeywords) { kw ->
-                        val active = query == kw
+                    items(NetdiskPanRepository.catalogCategories, key = { it.id }) { cat ->
+                        val active = cat.id == selectedCategoryId
                         val mod = if (isTv) {
                             Modifier.tvFocusClickable(shape = RoundedCornerShape(5.dp), focusScale = 1.04f) {
-                                triggerSearch(kw)
+                                loadCatalogCategory(cat.id)
                             }
                         } else {
-                            Modifier.clickable { triggerSearch(kw) }
+                            Modifier.clickable { loadCatalogCategory(cat.id) }
                         }
                         Box(
                             modifier = mod
                                 .darkroomChip(selected = active)
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
                             Text(
-                                text = kw,
+                                text = cat.label,
                                 color = if (active) CineDeckColors.AccentGold else CineDeckColors.TextSecondary,
                                 fontSize = 12.sp,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
                             )
                         }
                     }
                 }
-
-                // 全部 / 夸克 / UC 过滤
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(null to "全部", NetdiskProvider.QUARK to "夸克", NetdiskProvider.UC to "UC").forEach { (p, lbl) ->
-                        val sel = filterProvider == p
-                        val mod = if (isTv) {
-                            Modifier.tvFocusClickable(shape = RoundedCornerShape(5.dp), focusScale = 1.04f) {
-                                filterProvider = p
-                            }
-                        } else {
-                            Modifier.clickable { filterProvider = p }
-                        }
-                        Box(
-                            modifier = mod
-                                .darkroomChip(selected = sel)
-                                .padding(horizontal = 9.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = lbl,
-                                color = if (sel) CineDeckColors.AccentGold else CineDeckColors.TextMuted,
-                                fontSize = 11.5.sp,
-                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal
-                            )
-                        }
-                    }
-                }
-            }
-        } else {
-            // 展开分享目录时的顶部面包屑栏
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .darkroomPanel()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                PanActionBtn(
-                    label = if (dirStack.size > 1) "← 上级目录" else "← 返回搜索",
-                    isTv = isTv
-                ) {
-                    if (dirStack.size > 1) {
-                        val prev = dirStack.dropLast(1)
-                        dirStack = prev
-                        val prevFid = prev.last().first
-                        openShareDir(openedShare!!, pdirFid = prevFid, stoken = shareStoken, restoreScrollKey = prevFid)
-                    } else {
-                        openedShare = null
-                        dirStack = emptyList()
-                        shareFiles = emptyList()
-                    }
-                }
-                Column(modifier = Modifier.weight(1f)) {
+                if (isTv && catalogItems.isNotEmpty()) {
                     Text(
-                        text = dirStack.joinToString(" / ") { it.second }.ifBlank { shareTitle },
-                        color = CineDeckColors.TextPrimary,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${openedShare!!.provider.label} · 点击视频自动秒转存并拉取真 4K 原画直链（自动清理临时文件）",
+                        text = "${catalogItems.size} 部 · 点击直达 4K",
                         color = CineDeckColors.TextMuted,
                         fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        fontFamily = FontFamily.Monospace
                     )
                 }
-                Text(
-                    text = "${visibleShareFiles.count { it.isDir }} 目录 · $videoCntInShare 视频",
-                    color = CineDeckColors.AccentGold,
-                    fontSize = 11.5.sp,
-                    fontFamily = FontFamily.Monospace
-                )
             }
-        }
 
-        // 3) 主列表区（搜索结果 or 展开后的分享文件）
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            if (openedShare == null) {
+            // 3) 5 列（TV）/ 3 列（手机）4K 海报墙
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when {
-                    isSearching -> {
+                    isLoadingCatalog -> {
                         Column(
                             modifier = Modifier.align(Alignment.Center),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -553,170 +684,101 @@ fun PanSearch4kView(
                                 strokeWidth = 2.5.dp,
                                 modifier = Modifier.size(30.dp)
                             )
-                            Text("正在全网盘搜「$query」的 4K 夸克/UC 资源…", color = CineDeckColors.TextSecondary, fontSize = 13.sp)
+                            Text("正在加载 4K 网盘海报片库…", color = CineDeckColors.TextSecondary, fontSize = 13.sp)
                         }
                     }
 
-                    searchError != null -> {
+                    catalogError != null && catalogItems.isEmpty() -> {
                         Column(
                             modifier = Modifier
                                 .align(Alignment.Center)
-                                .widthIn(max = 520.dp)
-                                .darkroomPanel(elevated = true, borderColor = CineDeckColors.DarkroomRuby.copy(alpha = 0.6f))
+                                .widthIn(max = 480.dp)
+                                .darkroomPanel(elevated = true)
                                 .padding(18.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("全网盘搜暂时没连上", color = CineDeckColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                            Text(searchError.orEmpty(), color = CineDeckColors.TextSecondary, fontSize = 12.5.sp)
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                PanActionBtn("重新搜索", highlighted = true, isTv = isTv) { triggerSearch(query) }
-                                PanActionBtn("设置盘搜 / Cookie", isTv = isTv) { showAccountDialog = true }
-                            }
-                        }
-                    }
-
-                    filteredResults.isEmpty() -> {
-                        Column(
-                            modifier = Modifier.align(Alignment.Center),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text("暂未搜到「$query」的夸克/UC 资源，换个关键词或直接粘贴分享链接试试", color = CineDeckColors.TextSecondary, fontSize = 13.5.sp)
-                        }
-                    }
-
-                    else -> {
-                        Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "共搜到 ${filteredResults.size} 条夸克 / UC 网盘资源（4K / 杜比已自动置顶）",
-                                    color = CineDeckColors.TextMuted,
-                                    fontSize = 11.5.sp
-                                )
-                                Text(
-                                    text = "${searchLatencyMs}ms",
-                                    color = CineDeckColors.AccentGold,
-                                    fontSize = 11.sp,
-                                    fontFamily = FontFamily.Monospace
-                                )
-                            }
-                            LazyColumn(
-                                state = searchListState,
-                                modifier = Modifier.weight(1f).fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                contentPadding = PaddingValues(bottom = if (isTv) 16.dp else 72.dp)
-                            ) {
-                                items(filteredResults, key = { "${it.provider.id}_${it.shareUrl}" }) { item ->
-                                    PanSearchResultRow(item = item, isTv = isTv) {
-                                        openShareDir(item, pdirFid = "0", stoken = "")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                // 分享内部目录/视频列表
-                when {
-                    isLoadingShare -> {
-                        Column(
-                            modifier = Modifier.align(Alignment.Center),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            CircularProgressIndicator(
-                                color = CineDeckColors.AccentAmber,
-                                strokeWidth = 2.5.dp,
-                                modifier = Modifier.size(30.dp)
-                            )
-                            Text("正在展开网盘分享目录…", color = CineDeckColors.TextSecondary, fontSize = 13.sp)
-                        }
-                    }
-
-                    shareError != null -> {
-                        Column(
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .widthIn(max = 520.dp)
-                                .darkroomPanel(elevated = true, borderColor = CineDeckColors.DarkroomRuby.copy(alpha = 0.6f))
-                                .padding(18.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text("该分享链接无法打开", color = CineDeckColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                            Text(shareError.orEmpty(), color = CineDeckColors.TextSecondary, fontSize = 12.5.sp)
-                            PanActionBtn("返回换一条资源", highlighted = true, isTv = isTv) {
-                                openedShare = null
-                                dirStack = emptyList()
-                            }
-                        }
-                    }
-
-                    visibleShareFiles.isEmpty() -> {
-                        Column(
-                            modifier = Modifier.align(Alignment.Center),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text("此目录里没有可播放的视频文件", color = CineDeckColors.TextSecondary, fontSize = 13.5.sp)
-                            PanActionBtn("返回上一级", isTv = isTv) {
-                                if (dirStack.size > 1) {
-                                    val prev = dirStack.dropLast(1)
-                                    dirStack = prev
-                                    val prevFid = prev.last().first
-                                    openShareDir(openedShare!!, pdirFid = prevFid, stoken = shareStoken, restoreScrollKey = prevFid)
-                                } else {
-                                    openedShare = null
-                                }
+                            Text(catalogError.orEmpty(), color = CineDeckColors.TextSecondary, fontSize = 13.sp)
+                            PanActionBtn("重试加载片库", highlighted = true, isTv = isTv) {
+                                loadCatalogCategory(selectedCategoryId)
                             }
                         }
                     }
 
                     else -> {
-                        LazyColumn(
-                            state = shareListState,
-                            modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(bottom = if (isTv) 16.dp else 72.dp)
+                        LazyVerticalGrid(
+                            state = catalogGridState,
+                            columns = GridCells.Fixed(if (isTv) 5 else 3),
+                            horizontalArrangement = Arrangement.spacedBy(if (isTv) 12.dp else 9.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (isTv) 12.dp else 10.dp),
+                            contentPadding = PaddingValues(
+                                start = 4.dp,
+                                end = 4.dp,
+                                top = 4.dp,
+                                bottom = if (isTv) 18.dp else 72.dp
+                            ),
+                            modifier = Modifier.fillMaxSize()
                         ) {
-                            items(visibleShareFiles, key = { it.fid }) { file ->
-                                val hasSub = !file.isDir && (
-                                    subStems.contains(file.fileName.substringBeforeLast('.').lowercase()) ||
-                                        (videoCntInShare == 1 && subStems.isNotEmpty())
-                                    )
-                                val prog = if (!file.isDir) panProgressMap["/${file.pwdId}/${file.fid}"] else null
-                                PanShareFileRow(file = file, hasMatchedSub = hasSub, progress = prog, isTv = isTv) {
-                                    if (file.isDir) {
-                                        val curFid = dirStack.lastOrNull()?.first ?: "0"
-                                        shareScrollMemory[curFid] = shareListState.firstVisibleItemIndex
-                                        openShareDir(openedShare!!, pdirFid = file.fid, stoken = shareStoken, pushName = file.fileName)
-                                    } else {
-                                        val cookieNow = NetdiskPanRepository.getCookie(context, file.provider)
-                                        if (cookieNow.isBlank()) {
-                                            accountDialogNotice = "播放 ${file.provider.label} 真 4K 原画前，请先配置你的 ${file.provider.label} Cookie（手机扫码 10 秒完成，一次设置长期有效）"
-                                            showAccountDialog = true
-                                        } else {
-                                            val (movie, startEp) = NetdiskPanRepository.buildPlayableMovie(
-                                                shareTitle = shareTitle,
-                                                posterUrl = openedShare?.posterUrl.orEmpty(),
-                                                allFiles = shareFiles,
-                                                clicked = file
-                                            )
-                                            onPlayMovie(movie, startEp)
-                                        }
-                                    }
-                                }
+                            itemsIndexed(catalogItems, key = { _, it -> it.id }) { idx, item ->
+                                val isRestoreTarget = item.id == sessionState.lastOpenedPosterId
+                                PanPosterCard(
+                                    item = item,
+                                    index = idx,
+                                    isTv = isTv,
+                                    focusRequester = if (isRestoreTarget) restorePosterFocus else null,
+                                    onClick = { openMovieDetail(item) }
+                                )
                             }
                         }
                     }
                 }
             }
         }
+    } else {
+        // ==================== 视图 2：点播式 4K 网盘详情页（左档案卡 · 右线路 + 5 列选集矩阵） ====================
+        PanVodDetailView(
+            movie = openedMovie,
+            isTv = isTv,
+            hasCookie = hasQuarkCookie || hasUcCookie,
+            isSearchingLines = isSearchingLines,
+            lineSearchError = lineSearchError,
+            searchLatencyMs = searchLatencyMs,
+            shares = searchResults,
+            activeShareIdx = activeShareIdx,
+            isLoadingShare = isLoadingShare,
+            shareError = shareError,
+            shareTitle = shareTitle,
+            dirStack = dirStack,
+            shareFiles = shareFiles,
+            progressMap = panProgressMap,
+            onBackToWall = {
+                activeMovie = null
+                pendingRestorePosterFocus = true
+            },
+            onRetrySearch = { openMovieDetail(openedMovie) },
+            onSelectShare = { idx ->
+                val target = searchResults.getOrNull(idx) ?: return@PanVodDetailView
+                openShareLevel(target, idx, pdirFid = "0", stoken = "")
+            },
+            onEnterDir = { dir ->
+                val cur = currentShare ?: return@PanVodDetailView
+                openShareLevel(cur, activeShareIdx, pdirFid = dir.fid, stoken = shareStoken, pushName = dir.fileName)
+            },
+            onPopDir = {
+                val cur = currentShare ?: return@PanVodDetailView
+                if (dirStack.size > 1) {
+                    val prev = dirStack.dropLast(1)
+                    dirStack = prev
+                    openShareLevel(cur, activeShareIdx, pdirFid = prev.last().first, stoken = shareStoken)
+                }
+            },
+            onOpenCookieConfig = {
+                pendingPlayAfterCookie = null
+                accountDialogNotice = null
+                showAccountDialog = true
+            },
+            onPlayFile = { file -> playShareFileWithCookieGuard(file) }
+        )
     }
 
     if (showAccountDialog) {
@@ -724,13 +786,849 @@ fun PanSearch4kView(
             isTv = isTv,
             lanRemoteUrl = lanRemoteUrl,
             notice = accountDialogNotice,
-            onDismiss = { showAccountDialog = false },
+            onDismiss = {
+                showAccountDialog = false
+                pendingPlayAfterCookie = null
+            },
             onSaved = {
                 hasQuarkCookie = NetdiskPanRepository.getCookie(context, NetdiskProvider.QUARK).isNotBlank()
                 hasUcCookie = NetdiskPanRepository.getCookie(context, NetdiskProvider.UC).isNotBlank()
                 showAccountDialog = false
+                val nextPlay = pendingPlayAfterCookie
+                pendingPlayAfterCookie = null
+                nextPlay?.invoke()
             }
         )
+    }
+}
+
+@Composable
+private fun PanPosterCard(
+    item: PanCatalogItem,
+    index: Int,
+    isTv: Boolean,
+    focusRequester: FocusRequester?,
+    onClick: () -> Unit
+) {
+    val cardShape = RoundedCornerShape(8.dp)
+    val mod = if (isTv) {
+        Modifier
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .tvFocusClickable(shape = cardShape, focusScale = 1.04f, borderWidth = 2.dp, onClick = onClick)
+    } else {
+        Modifier.clickable(onClick = onClick)
+    }
+    Column(
+        modifier = Modifier
+            .height(if (isTv) 222.dp else 186.dp)
+            .then(mod)
+            .clip(cardShape)
+            .background(CineDeckColors.FilmSurface)
+            .border(1.dp, CineDeckColors.HairlineBorder, cardShape)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .background(Brush.linearGradient(listOf(Color(item.accentHex), CineDeckColors.FilmSurface)))
+        ) {
+            CinePosterImage(
+                url = item.posterUrl,
+                contentDescription = item.title,
+                modifier = Modifier.fillMaxSize()
+            )
+            // 左上胶片编号（与片库一致）
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(Color(0xD214110F))
+                    .border(0.6.dp, CineDeckColors.AccentGold.copy(alpha = 0.35f), RoundedCornerShape(3.dp))
+                    .padding(horizontal = 5.dp, vertical = 1.5.dp)
+            ) {
+                Text(
+                    text = "${(index + 1).toString().padStart(2, '0')}A",
+                    color = CineDeckColors.AccentGold,
+                    fontSize = 9.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+            // 右上 4K 网盘徽章
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(CineDeckColors.DarkroomRuby.copy(alpha = 0.9f))
+                    .padding(horizontal = 5.dp, vertical = 1.5.dp)
+            ) {
+                Text(
+                    text = "4K",
+                    color = Color.White,
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(CineDeckColors.HairlineBorder))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(CineDeckColors.FilmSurface)
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+        ) {
+            Text(
+                text = item.title,
+                color = CineDeckColors.TextPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "★ ${item.rate} · ${item.categoryLabel}",
+                color = CineDeckColors.TextSecondary,
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun PanVodDetailView(
+    movie: PanCatalogItem,
+    isTv: Boolean,
+    hasCookie: Boolean,
+    isSearchingLines: Boolean,
+    lineSearchError: String?,
+    searchLatencyMs: Int,
+    shares: List<PanSearchResult>,
+    activeShareIdx: Int,
+    isLoadingShare: Boolean,
+    shareError: String?,
+    shareTitle: String,
+    dirStack: List<Pair<String, String>>,
+    shareFiles: List<PanShareFile>,
+    progressMap: Map<String, CloudWatchProgress>,
+    onBackToWall: () -> Unit,
+    onRetrySearch: () -> Unit,
+    onSelectShare: (Int) -> Unit,
+    onEnterDir: (PanShareFile) -> Unit,
+    onPopDir: () -> Unit,
+    onOpenCookieConfig: () -> Unit,
+    onPlayFile: (PanShareFile) -> Unit
+) {
+    val backBtnFocus = remember { FocusRequester() }
+    val playBtnFocus = remember { FocusRequester() }
+    val epGridState = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
+
+    var reverseEpisodes by remember(movie.id, activeShareIdx) { mutableStateOf(false) }
+
+    val dirs = remember(shareFiles) { shareFiles.filter { it.isDir } }
+    val videos = remember(shareFiles) { shareFiles.filter { it.isVideo } }
+    val subStems = remember(shareFiles) {
+        shareFiles.filter { it.isSubtitle }.map { it.fileName.substringBeforeLast('.').lowercase() }.toSet()
+    }
+    val displayedVideos = remember(videos, reverseEpisodes) {
+        if (reverseEpisodes) videos.asReversed() else videos
+    }
+
+    // 找到最近看过的一集作为主按钮快捷续播目标
+    val resumeTarget = remember(videos, progressMap) {
+        videos
+            .mapNotNull { f -> progressMap["/${f.pwdId}/${f.fid}"]?.takeIf { it.posSec >= 10L }?.let { f to it } }
+            .maxByOrNull { it.second.updatedAt }
+            ?.first
+    }
+    val primaryTargetVideo = resumeTarget ?: videos.firstOrNull()
+
+    val epGroupSize = 50
+    val epGroups = remember(displayedVideos) {
+        if (displayedVideos.size > epGroupSize) displayedVideos.chunked(epGroupSize) else emptyList()
+    }
+    val safeGroup by remember(epGroups) {
+        derivedStateOf {
+            if (epGroups.isEmpty()) 0
+            else (epGridState.firstVisibleItemIndex / epGroupSize).coerceIn(0, epGroups.lastIndex)
+        }
+    }
+
+    LaunchedEffect(movie.id) {
+        if (isTv) {
+            delay(80)
+            runCatching { backBtnFocus.requestFocus() }
+        }
+    }
+    LaunchedEffect(movie.id, primaryTargetVideo != null) {
+        if (isTv && primaryTargetVideo != null) {
+            delay(80)
+            runCatching { playBtnFocus.requestFocus() }
+        }
+    }
+
+    val activeShare = shares.getOrNull(activeShareIdx)
+
+    if (isTv) {
+        // 柯达 35mm 左右双栏 4K 详情页（与普通点播详情页 1:1 统一）
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxSize()) {
+            // 左栏（36%）：返回条 + 官方海报 + 影片元信息 + 立即播/配置 Cookie
+            Column(
+                modifier = Modifier
+                    .weight(0.36f)
+                    .fillMaxHeight()
+                    .darkroomPanel()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .height(30.dp)
+                                .focusRequester(backBtnFocus)
+                                .focusProperties { down = playBtnFocus }
+                                .tvFocusClickable(shape = RoundedCornerShape(5.dp)) { onBackToWall() }
+                                .darkroomChip(false)
+                                .padding(horizontal = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("← 返回片库", color = CineDeckColors.TextPrimary, fontSize = 11.5.sp)
+                        }
+                        Text(
+                            text = "4K PAN · ${activeShare?.provider?.label ?: "夸克/UC"}",
+                            color = CineDeckColors.AccentGold,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+                        Box(
+                            modifier = Modifier
+                                .width(104.dp)
+                                .height(148.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Brush.linearGradient(listOf(Color(movie.accentHex), CineDeckColors.FilmSurface)))
+                                .border(1.dp, CineDeckColors.AccentAmber.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                        ) {
+                            CinePosterImage(
+                                url = movie.posterUrl,
+                                contentDescription = movie.title,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(5.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(CineDeckColors.DarkroomRuby)
+                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                            ) {
+                                Text("4K", color = Color.White, fontSize = 8.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = movie.title,
+                                color = CineDeckColors.TextPrimary,
+                                fontSize = 20.sp,
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "★ ${movie.rate} · ${movie.categoryLabel}",
+                                color = CineDeckColors.AccentGold,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Text(
+                                text = when {
+                                    isSearchingLines -> "正在聚合全网 4K 线路…"
+                                    isLoadingShare -> "正在展开选集…"
+                                    videos.isNotEmpty() -> "共 ${videos.size} 集 · ${searchLatencyMs}ms"
+                                    else -> "共 ${shares.size} 条网盘线路"
+                                },
+                                color = CineDeckColors.TextSecondary,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Text(
+                                text = if (hasCookie) "● 网盘已登录 · 真4K原画秒播" else "○ 未配置 Cookie（点下方扫码）",
+                                color = if (hasCookie) CineDeckColors.StatusHealthy else CineDeckColors.AccentAmber,
+                                fontSize = 10.5.sp
+                            )
+                        }
+                    }
+
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(CineDeckColors.HairlineBorder))
+
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("CURRENT SHARE · 当前网盘源", color = CineDeckColors.TextMuted, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace)
+                        Text(
+                            text = activeShare?.title ?: shareTitle.ifBlank { movie.title },
+                            color = CineDeckColors.TextSecondary,
+                            fontSize = 11.5.sp,
+                            lineHeight = 17.sp,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                // 底部主操作按钮
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1.25f)
+                            .height(40.dp)
+                            .focusRequester(playBtnFocus)
+                            .focusProperties { up = backBtnFocus }
+                            .tvFocusClickable(shape = RoundedCornerShape(6.dp), enabled = primaryTargetVideo != null) {
+                                primaryTargetVideo?.let { onPlayFile(it) }
+                            }
+                            .darkroomButton(selected = primaryTargetVideo != null)
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val playLbl = when {
+                            resumeTarget != null -> "▶ 续播 ${shortEpisodeLabel(resumeTarget, videos.indexOf(resumeTarget))}"
+                            primaryTargetVideo != null -> "▶ 播 ${shortEpisodeLabel(primaryTargetVideo, 0)}"
+                            else -> "▶ 等待展开"
+                        }
+                        Text(
+                            text = playLbl,
+                            color = if (primaryTargetVideo != null) CineDeckColors.DeepNight else CineDeckColors.TextMuted,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(0.95f)
+                            .height(40.dp)
+                            .focusProperties { up = backBtnFocus }
+                            .tvFocusClickable(shape = RoundedCornerShape(6.dp)) { onOpenCookieConfig() }
+                            .darkroomChip(selected = !hasCookie)
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (hasCookie) "账号配置" else "扫码填 Cookie",
+                            color = if (hasCookie) CineDeckColors.TextPrimary else CineDeckColors.AccentGold,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            // 右栏（64%）：顶部网盘 4K 线路条 + 可选子目录条 + 5 列选集矩阵
+            Column(
+                modifier = Modifier
+                    .weight(0.64f)
+                    .fillMaxHeight()
+                    .darkroomPanel()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // 1) 线路区
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isSearchingLines) "PLAY LINES · 正在全网搜 4K 线路…" else "PLAY LINES · 网盘 4K 线路（共 ${shares.size} 条）",
+                        color = CineDeckColors.AccentGold,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    Text("左右切源 · 失效秒换", color = CineDeckColors.TextMuted, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                }
+
+                if (shares.isNotEmpty()) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
+                    ) {
+                        itemsIndexed(shares) { idx, sh ->
+                            val active = idx == activeShareIdx
+                            val provShort = if (sh.provider == NetdiskProvider.QUARK) "夸克" else "UC"
+                            val q = sh.qualityBadge.ifBlank { "原画" }
+                            Row(
+                                modifier = Modifier
+                                    .height(32.dp)
+                                    .then(if (idx == 0) Modifier.focusProperties { left = backBtnFocus } else Modifier)
+                                    .tvFocusClickable(shape = RoundedCornerShape(5.dp)) { onSelectShare(idx) }
+                                    .darkroomChip(selected = active)
+                                    .padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(if (sh.provider == NetdiskProvider.QUARK) Color(0xFF60A5FA) else CineDeckColors.AccentAmber)
+                                )
+                                Text(
+                                    text = "$provShort·$q·线${idx + 1}",
+                                    color = if (active) CineDeckColors.AccentGold else CineDeckColors.TextSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Box(Modifier.fillMaxWidth().height(1.dp).background(CineDeckColors.HairlineBorder))
+
+                // 2) 子目录条（多季合集/分类文件夹时出现，方便秒进对应季）
+                if (dirStack.size > 1 || dirs.isNotEmpty()) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (dirStack.size > 1) {
+                            item {
+                                PanActionBtn("← 上级目录", isTv = true) { onPopDir() }
+                            }
+                        }
+                        items(dirs, key = { it.fid }) { d ->
+                            Box(
+                                modifier = Modifier
+                                    .tvFocusClickable(shape = RoundedCornerShape(5.dp)) { onEnterDir(d) }
+                                    .darkroomChip(false)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = "📁 ${d.fileName}",
+                                    color = CineDeckColors.AccentGold,
+                                    fontSize = 11.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 3) 选集矩阵标题 + 倒序
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "EPISODES · 选集矩阵（${videos.size} 集）",
+                        color = CineDeckColors.AccentGold,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    if (videos.size > 1) {
+                        Box(
+                            modifier = Modifier
+                                .height(26.dp)
+                                .tvFocusClickable(shape = RoundedCornerShape(4.dp)) { reverseEpisodes = !reverseEpisodes }
+                                .darkroomChip(selected = reverseEpisodes)
+                                .padding(horizontal = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (reverseEpisodes) "⇅ 正序" else "⇅ 倒序",
+                                color = if (reverseEpisodes) CineDeckColors.AccentGold else CineDeckColors.TextSecondary,
+                                fontSize = 10.5.sp
+                            )
+                        }
+                    }
+                }
+
+                // 分段跳转条（1-50 / 51-100 ...）
+                if (epGroups.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        itemsIndexed(epGroups) { gIdx, chunk ->
+                            val active = gIdx == safeGroup
+                            val startNum = gIdx * epGroupSize + 1
+                            val endNum = startNum + chunk.size - 1
+                            Box(
+                                modifier = Modifier
+                                    .height(28.dp)
+                                    .tvFocusClickable(shape = RoundedCornerShape(4.dp)) {
+                                        scope.launch { epGridState.scrollToItem(gIdx * epGroupSize) }
+                                    }
+                                    .darkroomChip(selected = active)
+                                    .padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "$startNum-$endNum",
+                                    color = if (active) CineDeckColors.AccentGold else CineDeckColors.TextSecondary,
+                                    fontSize = 11.sp,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 4) 选集主网格区
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    when {
+                        isSearchingLines || isLoadingShare -> {
+                            Column(
+                                modifier = Modifier.align(Alignment.Center),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    color = CineDeckColors.AccentAmber,
+                                    strokeWidth = 2.5.dp,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                                Text(
+                                    text = if (isSearchingLines) "正在全网匹配 4K 夸克/UC 线路…" else "正在展开网盘选集…",
+                                    color = CineDeckColors.TextSecondary,
+                                    fontSize = 12.5.sp
+                                )
+                            }
+                        }
+
+                        lineSearchError != null -> {
+                            Column(
+                                modifier = Modifier.align(Alignment.Center),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(lineSearchError, color = CineDeckColors.TextSecondary, fontSize = 13.sp)
+                                PanActionBtn("重新搜 4K 线路", highlighted = true, isTv = true) { onRetrySearch() }
+                            }
+                        }
+
+                        shareError != null -> {
+                            Column(
+                                modifier = Modifier.align(Alignment.Center),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(shareError, color = CineDeckColors.TextSecondary, fontSize = 12.5.sp)
+                                if (activeShareIdx + 1 < shares.size) {
+                                    PanActionBtn("自动切下一条 4K 线路", highlighted = true, isTv = true) {
+                                        onSelectShare(activeShareIdx + 1)
+                                    }
+                                }
+                            }
+                        }
+
+                        displayedVideos.isEmpty() -> {
+                            Column(
+                                modifier = Modifier.align(Alignment.Center),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = if (dirs.isNotEmpty()) "请点击上方子文件夹进入对应季/合集" else "该线路暂无可播视频，请切换上方其他线路",
+                                    color = CineDeckColors.TextSecondary,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
+
+                        else -> {
+                            val cols = if (displayedVideos.size <= 3) displayedVideos.size.coerceAtLeast(1) else 5
+                            LazyVerticalGrid(
+                                state = epGridState,
+                                columns = GridCells.Fixed(cols),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                contentPadding = PaddingValues(4.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                itemsIndexed(displayedVideos, key = { _, f -> f.fid }) { idx, file ->
+                                    val origIdx = if (reverseEpisodes) videos.lastIndex - idx else idx
+                                    val prog = progressMap["/${file.pwdId}/${file.fid}"]
+                                    val hasSub = subStems.contains(file.fileName.substringBeforeLast('.').lowercase()) ||
+                                        (videos.size == 1 && subStems.isNotEmpty())
+                                    PanEpisodeCell(
+                                        file = file,
+                                        displayIdx = origIdx,
+                                        totalCount = videos.size,
+                                        progress = prog,
+                                        hasSub = hasSub,
+                                        isTv = true,
+                                        onClick = { onPlayFile(file) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        // ==================== 手机端竖屏点播详情页 ====================
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PanActionBtn("← 返回片库", isTv = false) { onBackToWall() }
+                PanActionBtn(
+                    label = if (hasCookie) "网盘已登录" else "配置 Cookie",
+                    highlighted = !hasCookie,
+                    statusGreen = hasCookie,
+                    isTv = false
+                ) { onOpenCookieConfig() }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .darkroomPanel()
+                    .padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(82.dp)
+                        .height(116.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Brush.linearGradient(listOf(Color(movie.accentHex), CineDeckColors.FilmSurface)))
+                ) {
+                    CinePosterImage(url = movie.posterUrl, contentDescription = movie.title, modifier = Modifier.fillMaxSize())
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(movie.title, color = CineDeckColors.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text("★ ${movie.rate} · ${movie.categoryLabel} · ${shares.size} 条 4K 线路", color = CineDeckColors.AccentGold, fontSize = 11.5.sp)
+                    PanActionBtn(
+                        label = when {
+                            resumeTarget != null -> "▶ 续播 ${shortEpisodeLabel(resumeTarget, videos.indexOf(resumeTarget))}"
+                            primaryTargetVideo != null -> "▶ 立即播真 4K"
+                            else -> "正在展开线路…"
+                        },
+                        highlighted = primaryTargetVideo != null,
+                        isTv = false,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        primaryTargetVideo?.let { onPlayFile(it) }
+                    }
+                }
+            }
+
+            if (shares.isNotEmpty()) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    itemsIndexed(shares) { idx, sh ->
+                        val active = idx == activeShareIdx
+                        val provShort = if (sh.provider == NetdiskProvider.QUARK) "夸克" else "UC"
+                        Box(
+                            modifier = Modifier
+                                .darkroomChip(selected = active)
+                                .clickable { onSelectShare(idx) }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "$provShort·${sh.qualityBadge.ifBlank { "原画" }}·线${idx + 1}",
+                                color = if (active) CineDeckColors.AccentGold else CineDeckColors.TextSecondary,
+                                fontSize = 11.5.sp
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (dirStack.size > 1 || dirs.isNotEmpty()) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    if (dirStack.size > 1) {
+                        item { PanActionBtn("← 上级", isTv = false) { onPopDir() } }
+                    }
+                    items(dirs, key = { it.fid }) { d ->
+                        Box(
+                            modifier = Modifier
+                                .darkroomChip(false)
+                                .clickable { onEnterDir(d) }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text("📁 ${d.fileName}", color = CineDeckColors.AccentGold, fontSize = 11.5.sp, maxLines = 1)
+                        }
+                    }
+                }
+            }
+
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                when {
+                    isSearchingLines || isLoadingShare -> {
+                        CircularProgressIndicator(
+                            color = CineDeckColors.AccentAmber,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.align(Alignment.Center).size(28.dp)
+                        )
+                    }
+
+                    lineSearchError != null -> {
+                        Column(
+                            modifier = Modifier.align(Alignment.Center),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(lineSearchError, color = CineDeckColors.TextSecondary, fontSize = 12.5.sp)
+                            PanActionBtn("重试", highlighted = true, isTv = false) { onRetrySearch() }
+                        }
+                    }
+
+                    shareError != null -> {
+                        Column(
+                            modifier = Modifier.align(Alignment.Center),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(shareError, color = CineDeckColors.TextSecondary, fontSize = 12.5.sp)
+                            if (activeShareIdx + 1 < shares.size) {
+                                PanActionBtn("切换下一条线路", highlighted = true, isTv = false) { onSelectShare(activeShareIdx + 1) }
+                            }
+                        }
+                    }
+
+                    displayedVideos.isEmpty() -> {
+                        Text(
+                            text = if (dirs.isNotEmpty()) "请点击上方子文件夹进入" else "该线路暂无可播视频，请切换其他线路",
+                            color = CineDeckColors.TextSecondary,
+                            fontSize = 12.5.sp,
+                            modifier = Modifier.align(Alignment.Center)
+                        )
+                    }
+
+                    else -> {
+                        LazyVerticalGrid(
+                            state = epGridState,
+                            columns = GridCells.Fixed(if (displayedVideos.size <= 2) displayedVideos.size.coerceAtLeast(1) else 3),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(bottom = 72.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            itemsIndexed(displayedVideos, key = { _, f -> f.fid }) { idx, file ->
+                                val origIdx = if (reverseEpisodes) videos.lastIndex - idx else idx
+                                val prog = progressMap["/${file.pwdId}/${file.fid}"]
+                                val hasSub = subStems.contains(file.fileName.substringBeforeLast('.').lowercase()) ||
+                                    (videos.size == 1 && subStems.isNotEmpty())
+                                PanEpisodeCell(
+                                    file = file,
+                                    displayIdx = origIdx,
+                                    totalCount = videos.size,
+                                    progress = prog,
+                                    hasSub = hasSub,
+                                    isTv = false,
+                                    onClick = { onPlayFile(file) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val EP_NUMBER_RE = Regex("""(?:S\d+E|EP|E|第)(\d{1,4})""", RegexOption.IGNORE_CASE)
+
+private fun shortEpisodeLabel(file: PanShareFile, fallbackIdx: Int): String {
+    val m = EP_NUMBER_RE.find(file.fileName)
+    if (m != null) {
+        val num = m.groupValues[1].toIntOrNull()
+        if (num != null) return "第${num.toString().padStart(2, '0')}集"
+    }
+    return CloudDriveRepository.cleanDisplayTitle(file.fileName).ifBlank { "第${fallbackIdx + 1}集" }
+}
+
+@Composable
+private fun PanEpisodeCell(
+    file: PanShareFile,
+    displayIdx: Int,
+    totalCount: Int,
+    progress: CloudWatchProgress?,
+    hasSub: Boolean,
+    isTv: Boolean,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(6.dp)
+    val clickMod = if (isTv) {
+        Modifier.tvFocusClickable(shape = shape, focusScale = 1.03f, onClick = onClick)
+    } else {
+        Modifier.clickable(onClick = onClick)
+    }
+    val label = if (totalCount == 1) CloudDriveRepository.cleanDisplayTitle(file.fileName) else shortEpisodeLabel(file, displayIdx)
+    val quality = file.qualityBadge
+    val progText = progress?.takeIf { it.posSec >= 10L }?.let {
+        val pct = it.percent
+        when {
+            pct >= 95 -> "已看完"
+            pct > 0 -> "续播 $pct%"
+            else -> "${it.posSec / 60}m"
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(clickMod)
+            .darkroomChip(selected = progText != null && progText != "已看完")
+            .padding(horizontal = 8.dp, vertical = if (isTv) 8.dp else 7.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Text(
+            text = label,
+            color = CineDeckColors.TextPrimary,
+            fontSize = if (isTv) 12.sp else 11.5.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            if (quality.isNotBlank()) {
+                Text(
+                    text = quality,
+                    color = if (quality.startsWith("4K")) Color(0xFFFF8A80) else CineDeckColors.AccentGold,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+            if (hasSub) {
+                Text("字幕", color = CineDeckColors.StatusHealthy, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+            }
+            if (progText != null) {
+                Text(progText, color = CineDeckColors.AccentAmber, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+            } else if (file.sizeText.isNotBlank()) {
+                Text(file.sizeText, color = CineDeckColors.TextMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+            }
+        }
     }
 }
 
@@ -755,11 +1653,12 @@ private fun PanActionBtn(
             .darkroomButton(selected = highlighted)
             .padding(horizontal = if (isTv) 12.dp else 10.dp, vertical = if (isTv) 8.dp else 7.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.Center
     ) {
         if (statusGreen) {
             Box(
                 modifier = Modifier
+                    .padding(end = 5.dp)
                     .size(7.dp)
                     .clip(CircleShape)
                     .background(CineDeckColors.StatusHealthy)
@@ -770,259 +1669,14 @@ private fun PanActionBtn(
             color = if (highlighted) CineDeckColors.DeepNight else CineDeckColors.TextPrimary,
             fontSize = if (isTv) 12.5.sp else 12.sp,
             fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
 
 @Composable
-private fun PanSearchResultRow(
-    item: PanSearchResult,
-    isTv: Boolean,
-    onClick: () -> Unit
-) {
-    val shape = RoundedCornerShape(8.dp)
-    val clickMod = if (isTv) {
-        Modifier.tvFocusClickable(shape = shape, focusScale = 1.015f, onClick = onClick)
-    } else {
-        Modifier.clickable(onClick = onClick)
-    }
-    val quality = item.qualityBadge
-    val isUhd = quality.startsWith("4K")
-    val isQuark = item.provider == NetdiskProvider.QUARK
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(clickMod)
-            .darkroomPanel()
-            .padding(horizontal = 14.dp, vertical = if (isTv) 11.dp else 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // 海报底部始终垫一层「夸克 / UC」兜底徽章，图挂或加载中绝不露黑洞
-        Box(
-            modifier = Modifier
-                .width(46.dp)
-                .height(60.dp)
-                .clip(RoundedCornerShape(5.dp))
-                .background(
-                    if (isQuark) Color(0xFF2563EB).copy(alpha = 0.22f)
-                    else CineDeckColors.AccentAmber.copy(alpha = 0.18f)
-                )
-                .border(
-                    1.dp,
-                    if (isQuark) Color(0xFF60A5FA).copy(alpha = 0.55f) else CineDeckColors.AccentAmber.copy(alpha = 0.55f),
-                    RoundedCornerShape(5.dp)
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = if (isQuark) "夸克" else "UC",
-                color = if (isQuark) Color(0xFF93C5FD) else CineDeckColors.AccentGold,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold
-            )
-            if (item.posterUrl.isNotBlank()) {
-                CinePosterImage(
-                    url = item.posterUrl,
-                    contentDescription = item.title,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
-
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(
-                text = item.title,
-                color = CineDeckColors.TextPrimary,
-                fontSize = if (isTv) 14.sp else 13.5.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = buildString {
-                    append(item.provider.label)
-                    if (item.sourceTag.isNotBlank()) append(" · 来源: ").append(item.sourceTag)
-                    if (item.dateText.isNotBlank()) append(" · ").append(item.dateText)
-                },
-                color = CineDeckColors.TextMuted,
-                fontSize = 11.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (quality.isNotBlank()) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(if (isUhd) CineDeckColors.DarkroomRuby else CineDeckColors.AccentAmber.copy(alpha = 0.2f))
-                        .padding(horizontal = 7.dp, vertical = 3.dp)
-                ) {
-                    Text(
-                        text = quality,
-                        color = if (isUhd) Color.White else CineDeckColors.AccentGold,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-            Text("展开片源 ›", color = CineDeckColors.AccentAmber, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-        }
-    }
-}
-
-@Composable
-private fun PanShareFileRow(
-    file: PanShareFile,
-    hasMatchedSub: Boolean,
-    progress: CloudWatchProgress?,
-    isTv: Boolean,
-    onClick: () -> Unit
-) {
-    val shape = RoundedCornerShape(8.dp)
-    val clickMod = if (isTv) {
-        Modifier.tvFocusClickable(shape = shape, focusScale = 1.015f, onClick = onClick)
-    } else {
-        Modifier.clickable(onClick = onClick)
-    }
-    val quality = file.qualityBadge
-    val isUhd = quality.startsWith("4K")
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(clickMod)
-            .darkroomPanel()
-            .padding(horizontal = 14.dp, vertical = if (isTv) 11.dp else 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .width(46.dp)
-                .height(34.dp)
-                .clip(RoundedCornerShape(5.dp))
-                .background(
-                    if (file.isDir) CineDeckColors.AccentAmber.copy(alpha = 0.14f)
-                    else if (isUhd) CineDeckColors.DarkroomRuby.copy(alpha = 0.22f)
-                    else CineDeckColors.FilmElevated
-                )
-                .border(
-                    1.dp,
-                    if (file.isDir) CineDeckColors.AccentAmber.copy(alpha = 0.45f)
-                    else if (isUhd) CineDeckColors.DarkroomRuby
-                    else CineDeckColors.HairlineBorder,
-                    RoundedCornerShape(5.dp)
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = if (file.isDir) "DIR" else file.fileName.substringAfterLast('.', "VID").uppercase().take(4),
-                color = if (file.isDir) CineDeckColors.AccentGold else if (isUhd) Color(0xFFFF8A80) else CineDeckColors.TextSecondary,
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace
-            )
-        }
-
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = if (file.isDir) file.fileName else CloudDriveRepository.cleanDisplayTitle(file.fileName),
-                color = CineDeckColors.TextPrimary,
-                fontSize = if (isTv) 14.5.sp else 13.5.sp,
-                fontWeight = if (file.isDir) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (!file.isDir) {
-                Text(
-                    text = file.fileName,
-                    color = CineDeckColors.TextMuted,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (progress != null && progress.posSec >= 10L) {
-                val pct = progress.percent
-                val label = when {
-                    pct >= 95 -> "已看完"
-                    pct > 0 -> "续播 $pct%"
-                    else -> "续播 ${progress.posSec / 60}m"
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(CineDeckColors.AccentAmber.copy(alpha = 0.18f))
-                        .border(1.dp, CineDeckColors.AccentAmber.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = label,
-                        color = CineDeckColors.AccentGold,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFamily = FontFamily.Monospace
-                    )
-                }
-            }
-            if (!file.isDir && quality.isNotBlank()) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(if (isUhd) CineDeckColors.DarkroomRuby else CineDeckColors.AccentAmber.copy(alpha = 0.2f))
-                        .padding(horizontal = 7.dp, vertical = 3.dp)
-                ) {
-                    Text(
-                        text = quality,
-                        color = if (isUhd) Color.White else CineDeckColors.AccentGold,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-            if (hasMatchedSub) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(CineDeckColors.StatusHealthy.copy(alpha = 0.16f))
-                        .border(1.dp, CineDeckColors.StatusHealthy.copy(alpha = 0.5f), RoundedCornerShape(4.dp))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                ) {
-                    Text("字幕", color = CineDeckColors.StatusHealthy, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-            if (file.sizeText.isNotBlank()) {
-                Text(
-                    text = file.sizeText,
-                    color = CineDeckColors.TextSecondary,
-                    fontSize = 11.5.sp,
-                    fontFamily = FontFamily.Monospace
-                )
-            }
-            if (file.isDir) {
-                Text("进入 ›", color = CineDeckColors.TextMuted, fontSize = 12.sp)
-            } else {
-                Icon(
-                    imageVector = Icons.Outlined.PlayArrow,
-                    contentDescription = "播放",
-                    tint = CineDeckColors.AccentAmber,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PanAccountConfigDialog(
+fun PanAccountConfigDialog(
     isTv: Boolean,
     lanRemoteUrl: String,
     notice: String?,
@@ -1099,7 +1753,6 @@ private fun PanAccountConfigDialog(
                 )
             }
 
-            // TV 端展示手机扫码推 Cookie 二维码
             if (isTv && lanRemoteUrl.isNotBlank()) {
                 Row(
                     modifier = Modifier
@@ -1211,7 +1864,6 @@ private fun PanAccountConfigDialog(
                 )
             }
 
-            // 播放模式切换
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)

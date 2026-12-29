@@ -44,12 +44,14 @@ import com.cinedeck.app.R
 import com.cinedeck.app.bridge.CineDeckRepository
 import com.cinedeck.app.bridge.IptvChannel
 import com.cinedeck.app.bridge.IptvRepository
+import com.cinedeck.app.bridge.NetdiskPanRepository
 import com.cinedeck.app.bridge.UiCategory
 import com.cinedeck.app.bridge.UiEpisode
 import com.cinedeck.app.bridge.UiMovie
 import com.cinedeck.app.bridge.UiPlayLine
 import com.cinedeck.app.bridge.UiSiteStatus
 import com.cinedeck.app.ui.cloud.MobileCloudDriveContent
+import com.cinedeck.app.ui.cloud.PanAccountConfigDialog
 import com.cinedeck.app.ui.theme.CineDeckColors
 import com.cinedeck.app.ui.theme.CinePosterImage
 import com.cinedeck.app.ui.theme.PosterImageLoader
@@ -1243,9 +1245,30 @@ private fun MobileDetailScreen(
         epGridState.scrollToItem(0)
     }
 
+    val detailContext = LocalContext.current
+    var isSearchingPan4k by remember(movie.id) { mutableStateOf(false) }
+    var pan4kTip by remember(movie.id) { mutableStateOf<String?>(null) }
+    var showPanCookieDialog by remember(movie.id) { mutableStateOf(false) }
+    var panCookieNotice by remember(movie.id) { mutableStateOf<String?>(null) }
+    var pendingPanPlay by remember(movie.id) { mutableStateOf<(() -> Unit)?>(null) }
+
     fun orderedLinesForPlay(): List<UiPlayLine> {
         if (activeLineIdx !in lines.indices) return lines
         return listOf(lines[activeLineIdx]) + lines.filterIndexed { i, _ -> i != activeLineIdx }
+    }
+
+    fun playWithPanGuard(epIdx: Int) {
+        val ordered = orderedLinesForPlay()
+        val epUrl = ordered.firstOrNull()?.episodes?.find { it.index == epIdx }?.streamUrl
+            ?: ordered.firstOrNull()?.episodes?.getOrNull((epIdx - 1).coerceAtLeast(0))?.streamUrl
+        val missingProv = NetdiskPanRepository.requiredMissingCookieProvider(detailContext, epUrl)
+        if (missingProv != null) {
+            pendingPanPlay = { onPlay(movie.copy(preloadedLines = ordered), epIdx) }
+            panCookieNotice = "播放 ${missingProv.label} 真 4K 原画前，请先填写你的 ${missingProv.label} Cookie（保存后自动起播）"
+            showPanCookieDialog = true
+        } else {
+            onPlay(movie.copy(preloadedLines = ordered), epIdx)
+        }
     }
 
     Column(
@@ -1305,8 +1328,7 @@ private fun MobileDetailScreen(
                             .height(38.dp)
                             .darkroomButton(selected = true)
                             .clickable {
-                                val target = movie.copy(preloadedLines = orderedLinesForPlay())
-                                onPlay(target, episodes.firstOrNull()?.index ?: 1)
+                                playWithPanGuard(episodes.firstOrNull()?.index ?: 1)
                             }
                             .padding(horizontal = 10.dp),
                         contentAlignment = Alignment.Center
@@ -1328,8 +1350,7 @@ private fun MobileDetailScreen(
                                 .height(38.dp)
                                 .darkroomChip(selected = true)
                                 .clickable {
-                                    val target = movie.copy(preloadedLines = orderedLinesForPlay())
-                                    onPlay(target, latestEp.index)
+                                    playWithPanGuard(latestEp.index)
                                 }
                                 .padding(horizontal = 10.dp),
                             contentAlignment = Alignment.Center
@@ -1348,9 +1369,48 @@ private fun MobileDetailScreen(
             }
         }
 
-        // 线路切换
-        if (lines.isNotEmpty()) {
+        // 线路切换 + 一键追加「⚡ 真 4K 网盘线」
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text("切换线路（共 ${lines.size} 条）", color = CineDeckColors.TextSecondary, fontSize = 12.sp)
+            Box(
+                modifier = Modifier
+                    .height(28.dp)
+                    .darkroomButton(selected = true)
+                    .clickable(enabled = !isSearchingPan4k) {
+                        scope.launch {
+                            isSearchingPan4k = true
+                            pan4kTip = "正在搜夸克/UC 真 4K 网盘线…"
+                            val (panLines, err) = NetdiskPanRepository.discoverPanPlayLines(detailContext, movie.title)
+                            isSearchingPan4k = false
+                            if (panLines.isNotEmpty()) {
+                                val nonPan = lines.filterNot { l -> l.episodes.any { NetdiskPanRepository.isPanStreamUrl(it.streamUrl) } }
+                                lines = panLines + nonPan
+                                activeLineIdx = 0
+                                pan4kTip = "已找到 ${panLines.size} 条真 4K 网盘线"
+                            } else {
+                                pan4kTip = err ?: "暂未搜到该片 4K 网盘资源"
+                            }
+                        }
+                    }
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    if (isSearchingPan4k) "搜 4K 中…" else "⚡ 真 4K 网盘线",
+                    color = CineDeckColors.DeepNight,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+        if (!pan4kTip.isNullOrBlank()) {
+            Text(pan4kTip.orEmpty(), color = CineDeckColors.AccentGold, fontSize = 11.sp)
+        }
+        if (lines.isNotEmpty()) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 itemsIndexed(lines) { idx, line ->
                     val active = idx == activeLineIdx
@@ -1438,7 +1498,7 @@ private fun MobileDetailScreen(
                         .height(38.dp)
                         .darkroomButton(false)
                         .clickable {
-                            onPlay(movie.copy(preloadedLines = orderedLinesForPlay()), ep.index)
+                            playWithPanGuard(ep.index)
                         }
                         .padding(horizontal = 6.dp),
                     contentAlignment = Alignment.Center
@@ -1447,6 +1507,24 @@ private fun MobileDetailScreen(
                 }
             }
         }
+    }
+
+    if (showPanCookieDialog) {
+        PanAccountConfigDialog(
+            isTv = false,
+            lanRemoteUrl = "",
+            notice = panCookieNotice,
+            onDismiss = {
+                showPanCookieDialog = false
+                pendingPanPlay = null
+            },
+            onSaved = {
+                showPanCookieDialog = false
+                val next = pendingPanPlay
+                pendingPanPlay = null
+                next?.invoke()
+            }
+        )
     }
 }
 

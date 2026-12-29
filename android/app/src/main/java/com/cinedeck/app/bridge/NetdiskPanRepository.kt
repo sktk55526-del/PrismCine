@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -102,6 +103,23 @@ data class PanResolveResult(
     val errorMessage: String? = null
 )
 
+data class PanCatalogCategory(
+    val id: String,
+    val label: String,
+    val doubanType: String,
+    val doubanTag: String,
+    val sort: String = "recommend"
+)
+
+data class PanCatalogItem(
+    val id: String,
+    val title: String,
+    val posterUrl: String,
+    val rate: String,
+    val categoryLabel: String,
+    val accentHex: Long
+)
+
 /**
  * 路线 A · 全网盘搜 + 夸克 / UC 网盘自动转存真 4K 原画直连引擎：
  * 1. 搜索：内置对接开源 PanSou 聚合引擎（整合玩偶/木偶/蜡笔/至臻/二小/虎斑 + 30+ 4K 频道），并支持自定义自建 PanSou 地址与直接粘贴分享链接。
@@ -121,8 +139,7 @@ object NetdiskPanRepository {
 
     private const val DEFAULT_PANSOU_BASE = "https://so.252035.xyz"
     private val FALLBACK_PANSOU_MIRRORS = listOf(
-        "https://so.252035.xyz",
-        "https://pansou.252035.xyz"
+        "https://so.252035.xyz"
     )
     private const val BROWSER_UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -142,6 +159,30 @@ object NetdiskPanRepository {
     val hot4kKeywords: List<String> = listOf(
         "流浪地球", "哪吒", "庆余年", "沙丘", "阿凡达", "奥本海默",
         "凡人修仙传", "鬼灭之刃", "盗梦空间", "指环王", "复仇者联盟", "繁花"
+    )
+
+    val catalogCategories: List<PanCatalogCategory> = listOf(
+        PanCatalogCategory("hot_movie", "热门电影", "movie", "热门"),
+        PanCatalogCategory("top_movie", "豆瓣高分", "movie", "豆瓣高分"),
+        PanCatalogCategory("hot_tv", "热播剧集", "tv", "热门"),
+        PanCatalogCategory("cn_tv", "国产热剧", "tv", "国产剧"),
+        PanCatalogCategory("anime", "热门动漫", "tv", "日本动画"),
+        PanCatalogCategory("scifi", "科幻大片", "movie", "科幻"),
+        PanCatalogCategory("doc", "纪录片", "tv", "纪录片"),
+        PanCatalogCategory("variety", "热门综艺", "tv", "综艺")
+    )
+
+    private val catalogPalette = listOf(
+        0xFFD47234L, 0xFF2D74B3L, 0xFFD9933BL, 0xFFB83B46L, 0xFF3A8F85L, 0xFF2D8A68L
+    )
+
+    // Bounded LRU cache (30 min TTL) for Douban 4K poster wall pages
+    private data class CatalogCacheEntry(val items: List<PanCatalogItem>, val expiresAtMs: Long)
+    private val catalogCache: MutableMap<String, CatalogCacheEntry> = Collections.synchronizedMap(
+        object : LinkedHashMap<String, CatalogCacheEntry>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CatalogCacheEntry>?): Boolean =
+                size > 40
+        }
     )
 
     private val httpClient = OkHttpClient.Builder()
@@ -263,6 +304,148 @@ object NetdiskPanRepository {
 
     fun isPanStreamUrl(url: String?): Boolean =
         url?.trim()?.startsWith(PAN_SCHEME, ignoreCase = true) == true
+
+    /** 若该播放流为 pan:// 且尚未配置对应网盘 Cookie，则返回所需网盘类型；已配置或非 pan:// 返回 null */
+    fun requiredMissingCookieProvider(context: Context, streamUrl: String?): NetdiskProvider? {
+        val raw = streamUrl?.trim().orEmpty()
+        if (!isPanStreamUrl(raw)) return null
+        val provId = raw.substring(PAN_SCHEME.length).substringBefore('|')
+        val prov = NetdiskProvider.fromId(provId)
+        return if (getCookie(context, prov).isBlank()) prov else null
+    }
+
+    /** 拉取 4K 网盘海报墙分类片单（支持无限翻页 + 30 分钟缓存） */
+    suspend fun loadPanCatalog(category: PanCatalogCategory, page: Int = 1): List<PanCatalogItem> =
+        withContext(Dispatchers.IO) {
+            val safePage = page.coerceAtLeast(1)
+            val cacheKey = "${category.id}_$safePage"
+            val now = System.currentTimeMillis()
+            catalogCache[cacheKey]?.let { cached ->
+                if (cached.expiresAtMs > now) return@withContext cached.items
+                catalogCache.remove(cacheKey)
+            }
+            val limit = 25
+            val start = (safePage - 1) * limit
+            val encTag = URLEncoder.encode(category.doubanTag, "UTF-8")
+            val url = "https://movie.douban.com/j/search_subjects?type=${category.doubanType}&tag=$encTag&sort=${category.sort}&page_limit=$limit&page_start=$start"
+            val list = runCatching {
+                val req = Request.Builder()
+                    .url(url)
+                    .get()
+                    .header("User-Agent", BROWSER_UA)
+                    .header("Referer", "https://movie.douban.com/")
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use emptyList()
+                    val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("subjects")
+                        ?: return@use emptyList()
+                    val out = mutableListOf<PanCatalogItem>()
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val title = o.optString("title").trim()
+                        if (title.isEmpty() || !isSafeTitle(title)) continue
+                        val id = o.optString("id").ifBlank { "${category.id}_${start + i}" }
+                        val cover = o.optString("cover").trim()
+                        val rate = o.optString("rate").trim().ifBlank { "热映" }
+                        out.add(
+                            PanCatalogItem(
+                                id = id,
+                                title = title,
+                                posterUrl = cover,
+                                rate = rate,
+                                categoryLabel = category.label,
+                                accentHex = catalogPalette[(start + i) % catalogPalette.size]
+                            )
+                        )
+                    }
+                    out
+                }
+            }.getOrDefault(emptyList())
+            if (list.isNotEmpty()) {
+                catalogCache[cacheKey] = CatalogCacheEntry(list, now + 30 * 60 * 1000L)
+            }
+            list
+        }
+
+    /**
+     * 为全站任意普通影片详情页一键搜索并展开可用的夸克 / UC 真 4K 网盘线路（UiPlayLine）：
+     * 并发探测评分最高的 3 条 4K 分享，自动穿透套娃文件夹，只返回真正含可播视频的线路。
+     */
+    suspend fun discoverPanPlayLines(context: Context, movieTitle: String): Pair<List<UiPlayLine>, String?> =
+        withContext(Dispatchers.IO) {
+            val cleanTitle = movieTitle.trim()
+            if (cleanTitle.isBlank()) return@withContext emptyList<UiPlayLine>() to "片名为空"
+
+            val searchRes = searchNetdisk4k(context, cleanTitle)
+            if (searchRes.errorMessage != null && searchRes.results.isEmpty()) {
+                return@withContext emptyList<UiPlayLine>() to searchRes.errorMessage
+            }
+            if (searchRes.results.isEmpty()) {
+                return@withContext emptyList<UiPlayLine>() to "暂未搜到「$cleanTitle」的夸克/UC 4K 网盘资源"
+            }
+
+            // 优先探测片名相关且画质评分最高的 4 条分享（并发展开，避免慢等）
+            val normTitle = cleanTitle.lowercase().replace(Regex("""[\s:：·\-—_()（）《》\[\]【】]"""), "")
+            val prioritized = searchRes.results
+                .sortedByDescending { r ->
+                    val nr = r.title.lowercase().replace(Regex("""[\s:：·\-—_()（）《》\[\]【】]"""), "")
+                    val titleBonus = if (normTitle.length >= 2 && nr.contains(normTitle)) 100 else 0
+                    titleBonus + scoreSearchResult(r)
+                }
+                .take(4)
+
+            val discovered = coroutineScope {
+                prioritized.mapIndexed { idx, share ->
+                    async(Dispatchers.IO) {
+                        val browse = browseShare(
+                            context = context,
+                            shareUrl = share.shareUrl,
+                            passcode = share.passcode,
+                            pdirFid = "0",
+                            existingStoken = "",
+                            autoDescend = true
+                        )
+                        val videos = browse.files.filter { it.isVideo }
+                        if (browse.errorMessage != null || videos.isEmpty()) return@async null
+
+                        val subs = browse.files.filter { it.isSubtitle }
+                        fun matchSub(v: PanShareFile): PanShareFile? {
+                            if (subs.isEmpty()) return null
+                            val stem = v.fileName.substringBeforeLast('.').lowercase()
+                            return subs.firstOrNull { it.fileName.substringBeforeLast('.').lowercase() == stem }
+                                ?: subs.firstOrNull { it.fileName.lowercase().startsWith(stem) }
+                                ?: if (videos.size == 1) subs.firstOrNull() else null
+                        }
+
+                        val episodes = videos.mapIndexed { epIdx, v ->
+                            val sub = matchSub(v)
+                            val badge = v.qualityBadge
+                            val epTitle = buildString {
+                                append(CloudDriveRepository.cleanDisplayTitle(v.fileName))
+                                if (badge.isNotBlank()) append(" [").append(badge).append("]")
+                            }
+                            UiEpisode(index = epIdx + 1, title = epTitle, streamUrl = encodePanStreamRef(v, sub))
+                        }
+
+                        val qTag = videos.first().qualityBadge.ifBlank { share.qualityBadge }.ifBlank { "原画" }
+                        val provShort = if (share.provider == NetdiskProvider.QUARK) "夸克" else "UC"
+                        val lineName = "⚡ ${provShort}$qTag·线${idx + 1}"
+                        UiPlayLine(
+                            name = lineName,
+                            pingMs = searchRes.latencyMs.coerceAtLeast(1),
+                            healthy = true,
+                            episodes = episodes
+                        )
+                    }
+                }.awaitAll().filterNotNull()
+            }
+
+            if (discovered.isEmpty()) {
+                emptyList<UiPlayLine>() to "搜到 ${searchRes.results.size} 条网盘链接，但均为多层合集目录或已失效，建议去「网盘」页手动展开查看"
+            } else {
+                discovered to null
+            }
+        }
 
     fun getCookie(context: Context, provider: NetdiskProvider): String {
         val key = if (provider == NetdiskProvider.QUARK) KEY_QUARK_COOKIE else KEY_UC_COOKIE
@@ -404,10 +587,10 @@ object NetdiskPanRepository {
                 // Launch Douban official poster lookup in parallel with PanSou so it adds 0ms serial latency
                 val doubanDeferred = async { fetchDoubanPosters(kw) }
                 var lastErr = ""
-                // Rotate across primary + fallback PanSou mirrors (POST first, then GET fallback) to avoid single-node 403/504
+                // Rotate across primary + fallback PanSou mirrors with 1.2s backoff to avoid 403 rate-limit spikes
                 for ((mIdx, base) in mirrorList.withIndex()) {
                     val getUrl = "$base/api/search?kw=$encKw&cloud_types=quark,uc&res=merge"
-                    val attempts = if (mIdx == 0) listOf(true to 0L, false to 0L) else listOf(true to 300L, false to 0L)
+                    val attempts = if (mIdx == 0) listOf(true to 0L, false to 1200L) else listOf(true to 800L, false to 1200L)
                     for ((usePost, backoffMs) in attempts) {
                         if (backoffMs > 0L) delay(backoffMs)
                         try {
@@ -669,10 +852,10 @@ object NetdiskPanRepository {
             }
 
             var files = fetchLevel(pdirFid)
-            // 如果根目录只有 1~2 个文件夹且没有视频，自动向下展开一层省去多点一次遥控器
+            // 如果根目录只有单个套娃文件夹且没有视频，最多自动穿透 4 层直达可播视频，省去反复点遥控器
             if (autoDescend && pdirFid == "0") {
                 var depth = 0
-                while (depth < 2 && files.none { it.isVideo } && files.count { it.isDir } == 1) {
+                while (depth < 4 && files.none { it.isVideo } && files.count { it.isDir } == 1) {
                     val onlyDir = files.first { it.isDir }
                     val child = fetchLevel(onlyDir.fid)
                     if (child.isEmpty()) break

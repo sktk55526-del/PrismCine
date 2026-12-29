@@ -69,6 +69,7 @@ import com.cinedeck.app.bridge.UiCategory
 import com.cinedeck.app.bridge.UiEpisode
 import com.cinedeck.app.bridge.UiMovie
 import com.cinedeck.app.bridge.UiPlayLine
+import com.cinedeck.app.ui.cloud.PanAccountConfigDialog
 import com.cinedeck.app.ui.cloud.TvCloudDriveContent
 import com.cinedeck.app.ui.theme.CineDeckColors
 import com.cinedeck.app.ui.theme.CinePosterImage
@@ -832,6 +833,7 @@ fun TvAppShell(
                             isFavorite = isFav,
                             historyEpisodeIndex = histEp,
                             selectedEp = navState.selectedEpisode,
+                            lanRemoteUrl = repo.getLanRemoteUrl(),
                             onSelectEp = { navState.selectedEpisode = it },
                             onToggleFavorite = {
                                 scope.launch {
@@ -2455,21 +2457,42 @@ private fun TvDetailContent(
     isFavorite: Boolean,
     historyEpisodeIndex: Int?,
     selectedEp: Int,
+    lanRemoteUrl: String = "",
     onSelectEp: (Int) -> Unit,
     onToggleFavorite: () -> Unit,
     onPlay: (Int, List<com.cinedeck.app.bridge.UiPlayLine>) -> Unit,
     onBack: () -> Unit
 ) {
+    val detailContext = LocalContext.current
     var detailDesc by remember(movie.id) { mutableStateOf(cleanHtmlText(movie.description)) }
     var lines by remember(movie.id) { mutableStateOf(movie.preloadedLines) }
     var activeLineIdx by remember(movie.id) { mutableIntStateOf(0) }
     var isLoading by remember(movie.id) { mutableStateOf(movie.preloadedLines.isEmpty()) }
     var isDiscoveringLines by remember(movie.id) { mutableStateOf(true) }
+    var isSearchingPan4k by remember(movie.id) { mutableStateOf(false) }
+    var pan4kTip by remember(movie.id) { mutableStateOf<String?>(null) }
+    var showPanCookieDialog by remember(movie.id) { mutableStateOf(false) }
+    var panCookieNotice by remember(movie.id) { mutableStateOf<String?>(null) }
+    var pendingPanPlay by remember(movie.id) { mutableStateOf<(() -> Unit)?>(null) }
 
     fun orderedLinesForPlay(): List<com.cinedeck.app.bridge.UiPlayLine> {
         if (lines.isEmpty()) return emptyList()
         val chosen = lines.getOrNull(activeLineIdx) ?: return lines
         return listOf(chosen) + lines.filterIndexed { idx, _ -> idx != activeLineIdx }
+    }
+
+    fun playEpisodeWithPanGuard(epIdx: Int) {
+        val ordered = orderedLinesForPlay()
+        val epUrl = ordered.firstOrNull()?.episodes?.find { it.index == epIdx }?.streamUrl
+            ?: ordered.firstOrNull()?.episodes?.getOrNull((epIdx - 1).coerceAtLeast(0))?.streamUrl
+        val missingProv = NetdiskPanRepository.requiredMissingCookieProvider(detailContext, epUrl)
+        if (missingProv != null) {
+            pendingPanPlay = { onPlay(epIdx, ordered) }
+            panCookieNotice = "播放 ${missingProv.label} 真 4K 原画前，请先配置你的 ${missingProv.label} Cookie（手机扫码 10 秒完成，配完自动起播）"
+            showPanCookieDialog = true
+        } else {
+            onPlay(epIdx, ordered)
+        }
     }
 
     LaunchedEffect(movie.id) {
@@ -2494,11 +2517,12 @@ private fun TvDetailContent(
             detail.lines
         }
 
-        // 后台静默聚合全网 15 站同名直链线路，让详情页也能直接切换全网完整线路
+        // 后台静默聚合全网 15 站同名直链线路，让详情页也能直接切换全网完整线路（保留已挂载的真 4K 网盘线）
         isDiscoveringLines = true
         val merged = runCatching { repo.loadCrossSiteLines(movie, baseLines) }.getOrNull()
         if (!merged.isNullOrEmpty()) {
-            lines = merged
+            val existingPan = lines.filter { l -> l.episodes.any { NetdiskPanRepository.isPanStreamUrl(it.streamUrl) } }
+            lines = existingPan + merged
         }
         isDiscoveringLines = false
     }
@@ -2707,7 +2731,7 @@ private fun TvDetailContent(
                         .height(40.dp)
                         .focusRequester(playBtnFocus)
                         .focusProperties { up = backBtnFocus }
-                        .tvFocusClickable(shape = RoundedCornerShape(6.dp), onFocused = { isFocusInEpisodeGrid = false }) { onPlay(selectedEp, orderedLinesForPlay()) }
+                        .tvFocusClickable(shape = RoundedCornerShape(6.dp), onFocused = { isFocusInEpisodeGrid = false }) { playEpisodeWithPanGuard(selectedEp) }
                         .darkroomButton(selected = true)
                         .padding(horizontal = 8.dp),
                     contentAlignment = Alignment.Center
@@ -2736,7 +2760,7 @@ private fun TvDetailContent(
                             .focusProperties { up = backBtnFocus }
                             .tvFocusClickable(shape = RoundedCornerShape(6.dp), onFocused = { isFocusInEpisodeGrid = false }) {
                                 onSelectEp(latestEp.index)
-                                onPlay(latestEp.index, orderedLinesForPlay())
+                                playEpisodeWithPanGuard(latestEp.index)
                             }
                             .darkroomChip(selected = true)
                             .padding(horizontal = 8.dp),
@@ -2783,7 +2807,7 @@ private fun TvDetailContent(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 聚合线路区
+            // 聚合线路区（支持一键追加「⚡ 真 4K 网盘线」直连夸克/UC 原画）
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -2795,7 +2819,58 @@ private fun TvDetailContent(
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace
                 )
-                Text("左右切换", color = CineDeckColors.TextMuted, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (!pan4kTip.isNullOrBlank()) {
+                        Text(
+                            text = pan4kTip.orEmpty(),
+                            color = CineDeckColors.StatusHealthy,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .height(26.dp)
+                            .tvFocusClickable(
+                                shape = RoundedCornerShape(5.dp),
+                                enabled = !isSearchingPan4k,
+                                onFocused = { isFocusInEpisodeGrid = false }
+                            ) {
+                                detailScope.launch {
+                                    isSearchingPan4k = true
+                                    pan4kTip = "正在搜 4K 网盘…"
+                                    val (panLines, err) = NetdiskPanRepository.discoverPanPlayLines(detailContext, movie.title)
+                                    isSearchingPan4k = false
+                                    if (panLines.isNotEmpty()) {
+                                        val nonPan = lines.filterNot { l -> l.episodes.any { NetdiskPanRepository.isPanStreamUrl(it.streamUrl) } }
+                                        lines = panLines + nonPan
+                                        activeLineIdx = 0
+                                        val firstEp = panLines.first().episodes.firstOrNull()?.index ?: 1
+                                        if (panLines.first().episodes.none { it.index == selectedEp }) {
+                                            onSelectEp(firstEp)
+                                        }
+                                        pan4kTip = "已找到 ${panLines.size} 条真 4K 网盘线"
+                                    } else {
+                                        pan4kTip = err ?: "暂未搜到该片 4K 网盘线"
+                                    }
+                                }
+                            }
+                            .darkroomButton(selected = true)
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (isSearchingPan4k) "搜 4K 网盘中…" else "⚡ 真 4K 网盘线",
+                            color = CineDeckColors.DeepNight,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             }
 
             if (lines.isNotEmpty()) {
@@ -2955,7 +3030,7 @@ private fun TvDetailContent(
                                 onFocused = { isFocusInEpisodeGrid = true }
                             ) {
                                 onSelectEp(ep.index)
-                                onPlay(ep.index, orderedLinesForPlay())
+                                playEpisodeWithPanGuard(ep.index)
                             }
                             .darkroomButton(selected = isSelected)
                             .padding(horizontal = 8.dp),
@@ -2978,6 +3053,24 @@ private fun TvDetailContent(
                 }
             }
         }
+    }
+
+    if (showPanCookieDialog) {
+        PanAccountConfigDialog(
+            isTv = true,
+            lanRemoteUrl = lanRemoteUrl,
+            notice = panCookieNotice,
+            onDismiss = {
+                showPanCookieDialog = false
+                pendingPanPlay = null
+            },
+            onSaved = {
+                showPanCookieDialog = false
+                val next = pendingPanPlay
+                pendingPanPlay = null
+                next?.invoke()
+            }
+        )
     }
 }
 

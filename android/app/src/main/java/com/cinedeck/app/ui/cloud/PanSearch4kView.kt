@@ -49,6 +49,8 @@ import com.cinedeck.app.bridge.NetdiskPanRepository
 import com.cinedeck.app.bridge.NetdiskProvider
 import com.cinedeck.app.bridge.PanAccountInfo
 import com.cinedeck.app.bridge.PanCatalogItem
+import com.cinedeck.app.bridge.PanQrPollState
+import com.cinedeck.app.bridge.PanQrSession
 import com.cinedeck.app.bridge.PanSearchResult
 import com.cinedeck.app.bridge.PanShareFile
 import com.cinedeck.app.bridge.RemoteCommand
@@ -1706,6 +1708,14 @@ fun PanAccountConfigDialog(
     var preferTranscode by remember { mutableStateOf(NetdiskPanRepository.getPreferTranscode(context)) }
     var showRaw by remember { mutableStateOf(false) }
 
+    // 官方 App 直接扫码登录状态（默认开启：夸克 / UC / 阿里云盘 / 115 自动出官方登录码并轮询）
+    var useManualMode by remember { mutableStateOf(!initialProvider.supportsDirectQr) }
+    var qrRefreshTick by remember { mutableIntStateOf(0) }
+    var qrLoading by remember { mutableStateOf(false) }
+    var qrSession by remember { mutableStateOf<PanQrSession?>(null) }
+    var qrPollState by remember { mutableStateOf(PanQrPollState.WAITING) }
+    var qrStatusText by remember { mutableStateOf("") }
+
     var verifying by remember { mutableStateOf(false) }
     var verifyInfo by remember { mutableStateOf<PanAccountInfo?>(null) }
 
@@ -1714,7 +1724,55 @@ fun PanAccountConfigDialog(
         runCatching { primaryFocus.requestFocus() }
     }
 
-    // 弹窗打开期间，收到手机推送的任意五大网盘凭证自动切过去校验 -> 通过自动保存生效并关窗
+    // 切换网盘或点「刷新二维码」时，自动向对应网盘申请官方 App 登录二维码并开始后台轮询
+    LaunchedEffect(selectedProvider, useManualMode, qrRefreshTick) {
+        if (!selectedProvider.supportsDirectQr || useManualMode) {
+            qrSession = null
+            qrLoading = false
+            return@LaunchedEffect
+        }
+        qrLoading = true
+        qrSession = null
+        qrPollState = PanQrPollState.WAITING
+        qrStatusText = "正在向 ${selectedProvider.label} 申请官方扫码登录二维码…"
+
+        val created = NetdiskPanRepository.createQrLoginSession(selectedProvider)
+        qrLoading = false
+        val session = created.getOrNull()
+        if (session == null) {
+            qrPollState = PanQrPollState.ERROR
+            qrStatusText = created.exceptionOrNull()?.message ?: "二维码申请失败，请点刷新或切手动输入"
+            return@LaunchedEffect
+        }
+        qrSession = session
+        qrStatusText = "请打开手机「${selectedProvider.label} App」扫一扫直接登录"
+
+        // 轮询扫码状态（最多 90 次约 3 分钟；切网盘或关窗自动取消协程）
+        for (i in 0 until 90) {
+            delay(2000L)
+            val poll = NetdiskPanRepository.pollQrLogin(session)
+            qrPollState = poll.state
+            if (poll.message.isNotBlank()) qrStatusText = poll.message
+            when (poll.state) {
+                PanQrPollState.CONFIRMED -> {
+                    credMap[selectedProvider] = poll.credential
+                    NetdiskPanRepository.saveCookie(context, selectedProvider, poll.credential)
+                    NetdiskPanRepository.savePanSouBaseUrl(context, pansouUrl)
+                    NetdiskPanRepository.setPreferTranscode(context, preferTranscode)
+                    verifyInfo = PanAccountInfo(true, poll.nickname, poll.message)
+                    delay(900L)
+                    onSaved()
+                    return@LaunchedEffect
+                }
+                PanQrPollState.EXPIRED, PanQrPollState.ERROR -> return@LaunchedEffect
+                else -> Unit
+            }
+        }
+        qrPollState = PanQrPollState.EXPIRED
+        qrStatusText = "二维码已超时，请点击「刷新二维码」"
+    }
+
+    // 弹窗打开期间，收到手机局域网推送的任意五大网盘凭证自动切过去校验 -> 通过自动保存生效并关窗
     LaunchedEffect(Unit) {
         LanRemoteServer.commands.collect { cmd ->
             if (cmd is RemoteCommand.PushNetdiskCookie) {
@@ -1737,6 +1795,7 @@ fun PanAccountConfigDialog(
     }
 
     val activeCred = credMap[selectedProvider].orEmpty()
+    val showDirectQr = selectedProvider.supportsDirectQr && !useManualMode
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -1745,8 +1804,8 @@ fun PanAccountConfigDialog(
         BackHandler(onBack = onDismiss)
         Column(
             modifier = Modifier
-                .widthIn(min = 320.dp, max = if (isTv) 720.dp else 440.dp)
-                .fillMaxWidth(if (isTv) 0.80f else 0.94f)
+                .widthIn(min = 320.dp, max = if (isTv) 740.dp else 440.dp)
+                .fillMaxWidth(if (isTv) 0.82f else 0.94f)
                 .heightIn(max = if (isTv) 650.dp else 740.dp)
                 .darkroomPanel(elevated = true, borderColor = CineDeckColors.AccentAmber.copy(alpha = 0.65f))
                 .verticalScroll(rememberScrollState())
@@ -1754,7 +1813,7 @@ fun PanAccountConfigDialog(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "五大网盘 4K 直连账号配置（夸克 / UC / 阿里 / 115 / 123）",
+                text = "五大网盘 4K 扫码登录与账号配置",
                 color = CineDeckColors.AccentGold,
                 fontSize = 15.5.sp,
                 fontWeight = FontWeight.Bold
@@ -1769,36 +1828,7 @@ fun PanAccountConfigDialog(
                 )
             }
 
-            if (isTv && lanRemoteUrl.isNotBlank()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .darkroomPanel()
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    QrCodeImage(
-                        content = "$lanRemoteUrl#pan",
-                        size = 92.dp
-                    )
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = "电视端免遥控器打字：手机扫码一键推送五大网盘凭证",
-                            color = CineDeckColors.TextPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "同一 Wi-Fi 下手机扫左侧二维码打开 $lanRemoteUrl，选择网盘（夸克 / UC / 阿里云盘 / 115 / 123）粘贴凭证推送即可自动校验生效。",
-                            color = CineDeckColors.TextSecondary,
-                            fontSize = 11.5.sp
-                        )
-                    }
-                }
-            }
-
-            // 五大网盘切换标签条（已配置的网盘自动亮绿点）
+            // 五大网盘切换标签条（已登录的网盘亮绿点；点哪一个直接出哪一个的官方扫码登录二维码！）
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -1810,11 +1840,13 @@ fun PanAccountConfigDialog(
                     val clickMod = if (isTv) {
                         Modifier.tvFocusClickable(shape = shape, focusScale = 1.04f) {
                             selectedProvider = prov
+                            useManualMode = !prov.supportsDirectQr
                             verifyInfo = null
                         }
                     } else {
                         Modifier.clickable {
                             selectedProvider = prov
+                            useManualMode = !prov.supportsDirectQr
                             verifyInfo = null
                         }
                     }
@@ -1841,72 +1873,193 @@ fun PanAccountConfigDialog(
                 }
             }
 
-            val fieldColors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = CineDeckColors.TextPrimary,
-                unfocusedTextColor = CineDeckColors.TextPrimary,
-                focusedBorderColor = CineDeckColors.AccentAmber,
-                unfocusedBorderColor = CineDeckColors.HairlineBorder,
-                focusedLabelColor = CineDeckColors.AccentGold,
-                unfocusedLabelColor = CineDeckColors.TextMuted,
-                cursorColor = CineDeckColors.AccentAmber
-            )
-
-            if (isTv) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "${selectedProvider.label} ${selectedProvider.credentialName}（${selectedProvider.credentialHint}）",
-                        color = CineDeckColors.TextMuted,
-                        fontSize = 11.5.sp
-                    )
-                    TvSharedClickToEditTextField(
-                        value = activeCred,
-                        onValueChange = { credMap[selectedProvider] = it; verifyInfo = null },
-                        placeholder = "推荐用上方手机扫码推送，或按确认手动输入",
-                        maskText = !showRaw,
-                        visualTransformation = if (showRaw) VisualTransformation.None else PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Text("盘搜聚合 API 地址（默认已内置公益聚合）", color = CineDeckColors.TextMuted, fontSize = 11.5.sp)
-                    TvSharedClickToEditTextField(
-                        value = pansouUrl,
-                        onValueChange = { pansouUrl = it },
-                        placeholder = "https://so.252035.xyz",
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            } else {
-                OutlinedTextField(
-                    value = activeCred,
-                    onValueChange = { credMap[selectedProvider] = it; verifyInfo = null },
-                    label = { Text("${selectedProvider.label} ${selectedProvider.credentialName}") },
-                    placeholder = { Text(selectedProvider.credentialHint, color = CineDeckColors.TextMuted, fontSize = 12.sp) },
-                    singleLine = true,
-                    visualTransformation = if (showRaw) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        Box(
-                            modifier = Modifier
-                                .clickable { showRaw = !showRaw }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = if (showRaw) "隐藏" else "显示",
+            if (showDirectQr) {
+                // ==================== 模式 A：官方 App 直接扫码登录（免复制 Cookie / Token！） ====================
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .darkroomPanel()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(if (isTv) 136.dp else 120.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.White)
+                            .padding(6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val s = qrSession
+                        when {
+                            qrLoading -> CircularProgressIndicator(
                                 color = CineDeckColors.AccentAmber,
-                                fontSize = 11.5.sp
+                                strokeWidth = 2.5.dp,
+                                modifier = Modifier.size(30.dp)
+                            )
+                            s != null -> QrCodeImage(
+                                content = s.qrContent,
+                                size = if (isTv) 124.dp else 108.dp
+                            )
+                            else -> Text(
+                                text = "点右侧\n刷新",
+                                color = CineDeckColors.DeepNight,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
                             )
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = fieldColors
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "打开「${selectedProvider.label} App」直接扫码登录",
+                                color = CineDeckColors.TextPrimary,
+                                fontSize = if (isTv) 14.sp else 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (activeCred.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(CineDeckColors.StatusHealthy.copy(alpha = 0.2f))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text("已登录", color = CineDeckColors.StatusHealthy, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+
+                        val statusColor = when (qrPollState) {
+                            PanQrPollState.CONFIRMED -> CineDeckColors.StatusHealthy
+                            PanQrPollState.SCANNED -> CineDeckColors.AccentAmber
+                            PanQrPollState.EXPIRED, PanQrPollState.ERROR -> Color(0xFFFF8A80)
+                            PanQrPollState.WAITING -> CineDeckColors.TextSecondary
+                        }
+                        Text(
+                            text = qrStatusText.ifBlank { "无需复制 Cookie，扫码确认后自动获取凭证并生效。" },
+                            color = statusColor,
+                            fontSize = 12.sp,
+                            fontWeight = if (qrPollState == PanQrPollState.SCANNED || qrPollState == PanQrPollState.CONFIRMED) FontWeight.SemiBold else FontWeight.Normal
+                        )
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PanActionBtn("刷新二维码", isTv = isTv) { qrRefreshTick++ }
+                            PanActionBtn("改用手动 / 局域网粘贴", isTv = isTv) { useManualMode = true }
+                        }
+                    }
+                }
+            } else {
+                // ==================== 模式 B：手动输入 / 局域网手机推送（适用于 123 云盘或高级用户） ====================
+                if (isTv && lanRemoteUrl.isNotBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .darkroomPanel()
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        QrCodeImage(content = "$lanRemoteUrl#pan", size = 84.dp)
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "手机扫此码打开局域网推送页（免遥控器打字）",
+                                color = CineDeckColors.TextPrimary,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "同一 Wi-Fi 打开 $lanRemoteUrl，选择「${selectedProvider.label}」填好 ${selectedProvider.credentialName} 一键推送。",
+                                color = CineDeckColors.TextSecondary,
+                                fontSize = 11.sp
+                            )
+                            if (selectedProvider.supportsDirectQr) {
+                                PanActionBtn("← 切回 ${selectedProvider.shortLabel} App 直接扫码", isTv = true) {
+                                    useManualMode = false
+                                }
+                            }
+                        }
+                    }
+                } else if (selectedProvider.supportsDirectQr) {
+                    PanActionBtn("← 切回 ${selectedProvider.shortLabel} App 直接扫码登录", isTv = isTv) {
+                        useManualMode = false
+                    }
+                }
+
+                val fieldColors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = CineDeckColors.TextPrimary,
+                    unfocusedTextColor = CineDeckColors.TextPrimary,
+                    focusedBorderColor = CineDeckColors.AccentAmber,
+                    unfocusedBorderColor = CineDeckColors.HairlineBorder,
+                    focusedLabelColor = CineDeckColors.AccentGold,
+                    unfocusedLabelColor = CineDeckColors.TextMuted,
+                    cursorColor = CineDeckColors.AccentAmber
                 )
 
-                OutlinedTextField(
-                    value = pansouUrl,
-                    onValueChange = { pansouUrl = it },
-                    label = { Text("盘搜聚合 API 地址（默认已内置公益聚合）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = fieldColors
-                )
+                if (isTv) {
+                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Text(
+                            text = "${selectedProvider.label} ${selectedProvider.credentialName}（${selectedProvider.credentialHint}）",
+                            color = CineDeckColors.TextMuted,
+                            fontSize = 11.5.sp
+                        )
+                        TvSharedClickToEditTextField(
+                            value = activeCred,
+                            onValueChange = { credMap[selectedProvider] = it; verifyInfo = null },
+                            placeholder = "按确认手动输入，或用上方手机扫码推送",
+                            maskText = !showRaw,
+                            visualTransformation = if (showRaw) VisualTransformation.None else PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text("盘搜聚合 API 地址（默认已内置公益聚合）", color = CineDeckColors.TextMuted, fontSize = 11.5.sp)
+                        TvSharedClickToEditTextField(
+                            value = pansouUrl,
+                            onValueChange = { pansouUrl = it },
+                            placeholder = "https://so.252035.xyz",
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = activeCred,
+                        onValueChange = { credMap[selectedProvider] = it; verifyInfo = null },
+                        label = { Text("${selectedProvider.label} ${selectedProvider.credentialName}") },
+                        placeholder = { Text(selectedProvider.credentialHint, color = CineDeckColors.TextMuted, fontSize = 12.sp) },
+                        singleLine = true,
+                        visualTransformation = if (showRaw) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            Box(
+                                modifier = Modifier
+                                    .clickable { showRaw = !showRaw }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = if (showRaw) "隐藏" else "显示",
+                                    color = CineDeckColors.AccentAmber,
+                                    fontSize = 11.5.sp
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = fieldColors
+                    )
+
+                    OutlinedTextField(
+                        value = pansouUrl,
+                        onValueChange = { pansouUrl = it },
+                        label = { Text("盘搜聚合 API 地址（默认已内置公益聚合）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = fieldColors
+                    )
+                }
             }
 
             Row(
@@ -1937,24 +2090,25 @@ fun PanAccountConfigDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PanActionBtn(if (verifying) "校验中…" else "校验${selectedProvider.shortLabel}", isTv = isTv) {
-                        if (!verifying) {
-                            scope.launch {
-                                verifying = true
-                                verifyInfo = NetdiskPanRepository.verifyAccount(selectedProvider, activeCred)
-                                verifying = false
+                    if (activeCred.isNotBlank()) {
+                        PanActionBtn(if (verifying) "校验中…" else "校验${selectedProvider.shortLabel}", isTv = isTv) {
+                            if (!verifying) {
+                                scope.launch {
+                                    verifying = true
+                                    verifyInfo = NetdiskPanRepository.verifyAccount(selectedProvider, activeCred)
+                                    verifying = false
+                                }
                             }
                         }
-                    }
-                    if (activeCred.isNotBlank()) {
-                        PanActionBtn("清空当前", isTv = isTv) {
+                        PanActionBtn("退出当前账号", isTv = isTv) {
                             credMap[selectedProvider] = ""
-                            verifyInfo = null
+                            NetdiskPanRepository.saveCookie(context, selectedProvider, "")
+                            verifyInfo = PanAccountInfo(false, message = "已退出 ${selectedProvider.label} 账号")
                         }
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PanActionBtn("取消", isTv = isTv) { onDismiss() }
+                    PanActionBtn("关闭", isTv = isTv) { onDismiss() }
                     PanActionBtn(
                         label = "保存生效",
                         highlighted = true,

@@ -32,13 +32,14 @@ enum class NetdiskProvider(
     val label: String,
     val shortLabel: String,
     val credentialName: String,
-    val credentialHint: String
+    val credentialHint: String,
+    val supportsDirectQr: Boolean
 ) {
-    QUARK("quark", "夸克网盘", "夸克", "Cookie", "登录 pan.quark.cn 复制完整 Cookie"),
-    UC("uc", "UC 网盘", "UC", "Cookie", "登录 drive.uc.cn 复制完整 Cookie"),
-    ALIYUN("aliyun", "阿里云盘", "阿里", "Refresh Token", "粘贴阿里云盘 32 位 Refresh Token"),
-    PAN115("115", "115 网盘", "115", "Cookie", "登录 115.com 复制 Cookie（含 UID / CID / SEID）"),
-    PAN123("123", "123 云盘", "123", "账号:密码 / Token", "填「手机号:密码」或直接粘贴 Bearer Token");
+    QUARK("quark", "夸克网盘", "夸克", "Cookie", "打开夸克 App 扫一扫直接登录，或手动粘贴 Cookie", true),
+    UC("uc", "UC 网盘", "UC", "Cookie", "打开 UC App 扫一扫直接登录，或手动粘贴 Cookie", true),
+    ALIYUN("aliyun", "阿里云盘", "阿里", "Refresh Token", "打开阿里云盘 App 扫一扫直接登录，或粘贴 32 位 Refresh Token", true),
+    PAN115("115", "115 网盘", "115", "Cookie", "打开 115 App 扫一扫直接登录，或手动粘贴 Cookie", true),
+    PAN123("123", "123 云盘", "123", "账号:密码 / Token", "填「手机号:密码」或直接粘贴 Bearer Token", false);
 
     companion object {
         fun fromId(id: String?): NetdiskProvider =
@@ -112,6 +113,23 @@ data class PanShareBrowseResponse(
 
 data class PanAccountInfo(
     val ok: Boolean,
+    val nickname: String = "",
+    val message: String = ""
+)
+
+data class PanQrSession(
+    val provider: NetdiskProvider,
+    val qrContent: String,
+    val token: String,
+    val extra1: String = "",
+    val extra2: String = ""
+)
+
+enum class PanQrPollState { WAITING, SCANNED, CONFIRMED, EXPIRED, ERROR }
+
+data class PanQrPollResult(
+    val state: PanQrPollState,
+    val credential: String = "",
     val nickname: String = "",
     val message: String = ""
 )
@@ -2562,5 +2580,317 @@ object NetdiskPanRepository {
             playableRawUrl = "$vidUrl|Referer=https://www.123pan.com/|User-Agent=$BROWSER_UA",
             subtitleUrl = subUrl
         )
+    }
+
+    // ==================== 官方 App 直接扫码登录引擎（夸克 / UC / 阿里云盘 / 115） ====================
+
+    /** 申请指定网盘的官方 App 扫码登录二维码会话 */
+    suspend fun createQrLoginSession(provider: NetdiskProvider): Result<PanQrSession> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                when (provider) {
+                    NetdiskProvider.QUARK -> {
+                        val rid = java.util.UUID.randomUUID().toString()
+                        val url = "https://uop.quark.cn/cas/ajax/getTokenForQrcodeLogin?client_id=532&v=1.2&request_id=$rid"
+                        val req = Request.Builder()
+                            .url(url)
+                            .get()
+                            .header("User-Agent", BROWSER_UA)
+                            .header("Referer", "https://pan.quark.cn/")
+                            .build()
+                        fastBrowseClient.newCall(req).execute().use { resp ->
+                            val j = JSONObject(resp.body?.string().orEmpty())
+                            val token = j.optJSONObject("data")?.optJSONObject("members")?.optString("token").orEmpty().trim()
+                            require(token.isNotBlank()) { "夸克二维码申请失败（${j.optString("message")}）" }
+                            val qrUrl = "https://su.quark.cn/4_eMHBJ?token=$token&client_id=532&ssb=weblogin&uc_param_str=&uc_biz_str=S%3Acustom%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ABACK_BTN_STYLE%400"
+                            PanQrSession(NetdiskProvider.QUARK, qrUrl, token, extra1 = rid)
+                        }
+                    }
+
+                    NetdiskProvider.UC -> {
+                        val rid = java.util.UUID.randomUUID().toString()
+                        val url = "https://api.open.uc.cn/cas/ajax/getTokenForQrcodeLogin?client_id=381&v=1.2&request_id=$rid"
+                        val req = Request.Builder()
+                            .url(url)
+                            .get()
+                            .header("User-Agent", BROWSER_UA)
+                            .header("Referer", "https://drive.uc.cn/")
+                            .build()
+                        fastBrowseClient.newCall(req).execute().use { resp ->
+                            val j = JSONObject(resp.body?.string().orEmpty())
+                            val token = j.optJSONObject("data")?.optJSONObject("members")?.optString("token").orEmpty().trim()
+                            require(token.isNotBlank()) { "UC 二维码申请失败（${j.optString("message")}）" }
+                            val qrUrl = "https://su.uc.cn/1_n0ZCv?uc_param_str=dsdnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmt&token=$token&client_id=381&uc_biz_str=S%3Acustom%7CC%3Atitlebar_fix"
+                            PanQrSession(NetdiskProvider.UC, qrUrl, token, extra1 = rid)
+                        }
+                    }
+
+                    NetdiskProvider.ALIYUN -> {
+                        val url = "https://passport.aliyundrive.com/newlogin/qrcode/generate.do?appName=aliyun_drive&fromSite=52&appEntrance=web"
+                        val req = Request.Builder()
+                            .url(url)
+                            .get()
+                            .header("User-Agent", BROWSER_UA)
+                            .header("Referer", "https://www.alipan.com/")
+                            .build()
+                        fastBrowseClient.newCall(req).execute().use { resp ->
+                            val data = JSONObject(resp.body?.string().orEmpty())
+                                .optJSONObject("content")?.optJSONObject("data")
+                            val codeContent = data?.optString("codeContent").orEmpty().trim()
+                            val ck = data?.optString("ck").orEmpty().trim()
+                            val t = data?.optLong("t", 0L)?.toString().orEmpty()
+                            require(codeContent.isNotBlank() && ck.isNotBlank()) { "阿里云盘二维码申请失败" }
+                            PanQrSession(NetdiskProvider.ALIYUN, codeContent, token = ck, extra1 = t)
+                        }
+                    }
+
+                    NetdiskProvider.PAN115 -> {
+                        val req = Request.Builder()
+                            .url("https://qrcodeapi.115.com/api/1.0/web/1.0/token")
+                            .get()
+                            .header("User-Agent", BROWSER_UA)
+                            .header("Referer", "https://115.com/")
+                            .build()
+                        fastBrowseClient.newCall(req).execute().use { resp ->
+                            val data = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data")
+                            val uid = data?.optString("uid").orEmpty().trim()
+                            val time = data?.optLong("time", 0L)?.toString().orEmpty()
+                            val sign = data?.optString("sign").orEmpty().trim()
+                            val qr = data?.optString("qrcode").orEmpty().trim().ifBlank { "https://115.com/scan/dg-$uid" }
+                            require(uid.isNotBlank() && sign.isNotBlank()) { "115 二维码申请失败" }
+                            PanQrSession(NetdiskProvider.PAN115, qr, token = uid, extra1 = time, extra2 = sign)
+                        }
+                    }
+
+                    NetdiskProvider.PAN123 -> error("123 云盘请直接输入「手机号:密码」或手机局域网推送")
+                }
+            }
+        }
+
+    /** 轮询一次官方 App 扫码状态；确认登录后自动换取完整 Cookie / Refresh Token */
+    suspend fun pollQrLogin(session: PanQrSession): PanQrPollResult =
+        withContext(Dispatchers.IO) {
+            try {
+                when (session.provider) {
+                    NetdiskProvider.QUARK -> pollQuarkOrUcQr(session, isQuark = true)
+                    NetdiskProvider.UC -> pollQuarkOrUcQr(session, isQuark = false)
+                    NetdiskProvider.ALIYUN -> pollAliyunQr(session)
+                    NetdiskProvider.PAN115 -> poll115Qr(session)
+                    NetdiskProvider.PAN123 -> PanQrPollResult(PanQrPollState.ERROR, message = "暂不支持")
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "pollQrLogin(${session.provider.id}) error: ${e.message}")
+                PanQrPollResult(PanQrPollState.WAITING, message = "等待扫码中…")
+            }
+        }
+
+    private fun mergeSetCookies(target: LinkedHashMap<String, String>, headers: List<String>) {
+        headers.forEach { raw ->
+            val pair = raw.substringBefore(';').trim()
+            val eq = pair.indexOf('=')
+            if (eq > 0) {
+                val k = pair.substring(0, eq).trim()
+                val v = pair.substring(eq + 1).trim()
+                if (k.isNotBlank() && v.isNotBlank() && !v.equals("deleted", ignoreCase = true)) {
+                    target[k] = v
+                }
+            }
+        }
+    }
+
+    private fun pollQuarkOrUcQr(session: PanQrSession, isQuark: Boolean): PanQrPollResult {
+        val pollUrl = if (isQuark) {
+            "https://uop.quark.cn/cas/ajax/getServiceTicketByQrcodeToken?client_id=532&v=1.2&token=${session.token}&request_id=${session.extra1}"
+        } else {
+            "https://api.open.uc.cn/cas/ajax/getServiceTicketByQrcodeToken?client_id=381&v=1.2&token=${session.token}&request_id=${session.extra1}"
+        }
+        val referer = if (isQuark) "https://pan.quark.cn/" else "https://drive.uc.cn/"
+        val req = Request.Builder()
+            .url(pollUrl)
+            .get()
+            .header("User-Agent", BROWSER_UA)
+            .header("Referer", referer)
+            .build()
+        val serviceTicket = fastBrowseClient.newCall(req).execute().use { resp ->
+            val j = JSONObject(resp.body?.string().orEmpty())
+            val st = j.optInt("status", -1)
+            when (st) {
+                2000000 -> j.optJSONObject("data")?.optJSONObject("members")?.optString("service_ticket").orEmpty().trim()
+                50004002 -> return PanQrPollResult(PanQrPollState.EXPIRED, message = "二维码已过期，请点击「刷新二维码」")
+                else -> return PanQrPollResult(PanQrPollState.WAITING, message = "等待手机 ${session.provider.label} App 扫码确认…")
+            }
+        }
+        if (serviceTicket.isBlank()) {
+            return PanQrPollResult(PanQrPollState.WAITING, message = "等待手机扫码确认…")
+        }
+
+        // Step 1: 用 service_ticket 换取主站账号 Cookie（__pus 等）与昵称
+        val cookieMap = LinkedHashMap<String, String>()
+        var nickname = ""
+        val infoUrl = if (isQuark) {
+            "https://pan.quark.cn/account/info?st=${URLEncoder.encode(serviceTicket, "UTF-8")}&lw=scan"
+        } else {
+            "https://drive.uc.cn/account/info?st=${URLEncoder.encode(serviceTicket, "UTF-8")}&lw=scan"
+        }
+        val infoReq = Request.Builder()
+            .url(infoUrl)
+            .get()
+            .header("User-Agent", BROWSER_UA)
+            .header("Referer", referer)
+            .build()
+        httpClient.newCall(infoReq).execute().use { resp ->
+            mergeSetCookies(cookieMap, resp.headers("Set-Cookie"))
+            val j = runCatching { JSONObject(resp.body?.string().orEmpty()) }.getOrNull()
+            nickname = j?.optJSONObject("data")?.optString("nickname").orEmpty().trim()
+        }
+
+        // Step 2: 携带主站 Cookie 访问网盘 API，换取网盘核心 Cookie（__puus）
+        val driveHost = if (isQuark) "https://drive-pc.quark.cn" else "https://pc-api.uc.cn"
+        val pr = if (isQuark) "ucpro" else "UCBrowser"
+        val pcUa = if (isQuark) QUARK_PC_UA else UC_PC_UA
+        listOf(
+            "$driveHost/1/clouddrive/config?pr=$pr&fr=pc&uc_param_str=",
+            "$driveHost/1/clouddrive/file/sort?pr=$pr&fr=pc&pdir_fid=0&_page=1&_size=1"
+        ).forEach { apiUrl ->
+            val ckStr = cookieMap.entries.joinToString("; ") { "${it.key}=${it.value}" }
+            if (ckStr.isBlank()) return@forEach
+            val r = Request.Builder()
+                .url(apiUrl)
+                .get()
+                .header("User-Agent", pcUa)
+                .header("Referer", referer)
+                .header("Cookie", ckStr)
+                .build()
+            runCatching {
+                httpClient.newCall(r).execute().use { resp ->
+                    mergeSetCookies(cookieMap, resp.headers("Set-Cookie"))
+                }
+            }
+        }
+
+        val finalCookie = cookieMap.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        return if (finalCookie.isNotBlank()) {
+            PanQrPollResult(
+                state = PanQrPollState.CONFIRMED,
+                credential = finalCookie,
+                nickname = nickname,
+                message = "扫码登录成功！已登录 ${session.provider.label}${if (nickname.isNotBlank()) "：$nickname" else ""}"
+            )
+        } else {
+            PanQrPollResult(PanQrPollState.ERROR, message = "扫码已确认但未收到 Cookie，请点击刷新重试")
+        }
+    }
+
+    private fun pollAliyunQr(session: PanQrSession): PanQrPollResult {
+        val form = FormBody.Builder()
+            .add("t", session.extra1)
+            .add("ck", session.token)
+            .add("appName", "aliyun_drive")
+            .add("appEntrance", "web")
+            .add("isMobile", "false")
+            .add("lang", "zh_CN")
+            .add("returnUrl", "")
+            .add("fromSite", "52")
+            .add("bizParams", "")
+            .add("navlanguage", "zh-CN")
+            .add("navPlatform", "MacIntel")
+            .build()
+        val req = Request.Builder()
+            .url("https://passport.aliyundrive.com/newlogin/qrcode/query.do?appName=aliyun_drive&fromSite=52")
+            .post(form)
+            .header("User-Agent", BROWSER_UA)
+            .header("Referer", "https://www.alipan.com/")
+            .build()
+        fastBrowseClient.newCall(req).execute().use { resp ->
+            val data = JSONObject(resp.body?.string().orEmpty())
+                .optJSONObject("content")?.optJSONObject("data")
+                ?: return PanQrPollResult(PanQrPollState.WAITING, message = "等待阿里云盘 App 扫码…")
+            return when (data.optString("qrCodeStatus").uppercase()) {
+                "NEW" -> PanQrPollResult(PanQrPollState.WAITING, message = "请打开手机「阿里云盘 App」扫一扫二维码")
+                "SCANED" -> PanQrPollResult(PanQrPollState.SCANNED, message = "已扫码！请在手机阿里云盘 App 点「确认登录」")
+                "EXPIRED", "CANCELED" -> PanQrPollResult(PanQrPollState.EXPIRED, message = "二维码已过期，请点击「刷新二维码」")
+                "CONFIRMED" -> {
+                    val bizExt = data.optString("bizExt").trim()
+                    val decodedBytes = runCatching { Base64.decode(bizExt, Base64.DEFAULT) }.getOrNull()
+                        ?: return PanQrPollResult(PanQrPollState.ERROR, message = "解析阿里云盘登录数据失败")
+                    val jsonStr = runCatching { String(decodedBytes, java.nio.charset.Charset.forName("GBK")) }
+                        .getOrElse { String(decodedBytes, Charsets.UTF_8) }
+                    val bizJson = JSONObject(jsonStr)
+                    val pds = bizJson.optJSONObject("pds_login_result")
+                    val rt = pds?.optString("refreshToken").orEmpty().trim()
+                    val nick = pds?.optString("nickName").orEmpty().trim().ifBlank { pds?.optString("userName").orEmpty().trim() }
+                    if (rt.isNotBlank()) {
+                        PanQrPollResult(
+                            state = PanQrPollState.CONFIRMED,
+                            credential = rt,
+                            nickname = nick,
+                            message = "扫码登录成功！已登录阿里云盘${if (nick.isNotBlank()) "：$nick" else ""}"
+                        )
+                    } else {
+                        PanQrPollResult(PanQrPollState.ERROR, message = "登录成功但未拿到 Refresh Token，请重试")
+                    }
+                }
+                else -> PanQrPollResult(PanQrPollState.WAITING, message = "等待扫码中…")
+            }
+        }
+    }
+
+    private fun poll115Qr(session: PanQrSession): PanQrPollResult {
+        val statusUrl = "https://qrcodeapi.115.com/get/status/?uid=${URLEncoder.encode(session.token, "UTF-8")}" +
+            "&time=${session.extra1}&sign=${session.extra2}&_=${System.currentTimeMillis()}"
+        val req = Request.Builder()
+            .url(statusUrl)
+            .get()
+            .header("User-Agent", BROWSER_UA)
+            .header("Referer", "https://115.com/")
+            .build()
+        val status = fastBrowseClient.newCall(req).execute().use { resp ->
+            val j = JSONObject(resp.body?.string().orEmpty())
+            if (j.optInt("state", 0) != 1) return PanQrPollResult(PanQrPollState.EXPIRED, message = "二维码已过期，请点击「刷新二维码」")
+            j.optJSONObject("data")?.optInt("status", 0) ?: 0
+        }
+        return when (status) {
+            0 -> PanQrPollResult(PanQrPollState.WAITING, message = "请打开手机「115 App」扫一扫二维码")
+            1 -> PanQrPollResult(PanQrPollState.SCANNED, message = "已扫码！请在手机 115 App 点「确认登录」")
+            -1, -2 -> PanQrPollResult(PanQrPollState.EXPIRED, message = "二维码已取消或过期，请点击「刷新二维码」")
+            2 -> {
+                val form = FormBody.Builder()
+                    .add("account", session.token)
+                    .add("app", "web")
+                    .build()
+                val loginReq = Request.Builder()
+                    .url("https://passportapi.115.com/app/1.0/web/1.0/login/qrcode")
+                    .post(form)
+                    .header("User-Agent", BROWSER_UA)
+                    .header("Referer", "https://115.com/")
+                    .build()
+                httpClient.newCall(loginReq).execute().use { resp ->
+                    val data = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data")
+                    val ckObj = data?.optJSONObject("cookie")
+                    val parts = mutableListOf<String>()
+                    if (ckObj != null) {
+                        val keys = ckObj.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            val v = ckObj.optString(k).trim()
+                            if (k.isNotBlank() && v.isNotBlank()) parts.add("$k=$v")
+                        }
+                    }
+                    val cookieStr = parts.joinToString("; ")
+                    val nick = data?.optString("user_name").orEmpty().trim()
+                    if (cookieStr.isNotBlank()) {
+                        PanQrPollResult(
+                            state = PanQrPollState.CONFIRMED,
+                            credential = cookieStr,
+                            nickname = nick,
+                            message = "扫码登录成功！已登录 115 网盘${if (nick.isNotBlank()) "：$nick" else ""}"
+                        )
+                    } else {
+                        PanQrPollResult(PanQrPollState.ERROR, message = "115 登录确认失败，请刷新重试")
+                    }
+                }
+            }
+            else -> PanQrPollResult(PanQrPollState.WAITING, message = "等待扫码中…")
+        }
     }
 }

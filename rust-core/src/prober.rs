@@ -1,4 +1,4 @@
-use crate::models::{PlayLine, SourceSite};
+use crate::models::SourceSite;
 use std::cmp::Ordering;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -20,13 +20,6 @@ fn probe_client() -> Option<&'static reqwest::Client> {
         .ok()?;
     let _ = PROBE_CLIENT.set(client);
     PROBE_CLIENT.get()
-}
-
-fn is_html_content_type(resp: &reqwest::Response) -> bool {
-    resp.headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|s| s.to_ascii_lowercase().contains("text/html"))
 }
 
 fn elapsed_ms(start: Instant) -> u32 {
@@ -51,15 +44,11 @@ fn cmp_health_and_latency(
 async fn probe_url(
     client: &reqwest::Client,
     url: &str,
-    reject_html: bool,
     req_timeout: Duration,
 ) -> (bool, Option<u32>) {
     let start = Instant::now();
     match client.head(url).timeout(req_timeout).send().await {
         Ok(resp) if resp.status().is_success() || resp.status().is_redirection() => {
-            if reject_html && is_html_content_type(&resp) {
-                return (false, None);
-            }
             (true, Some(elapsed_ms(start)))
         }
         Ok(_) => {
@@ -72,9 +61,6 @@ async fn probe_url(
                 .await
             {
                 Ok(r) if r.status().is_success() || r.status().as_u16() == 206 => {
-                    if reject_html && is_html_content_type(&r) {
-                        return (false, None);
-                    }
                     (true, Some(elapsed_ms(start)))
                 }
                 _ => (false, None),
@@ -101,7 +87,7 @@ pub async fn probe_sites(sites: Vec<SourceSite>) -> Vec<SourceSite> {
             };
             let target = crate::web_crawler::probe_target(&site.api_url)
                 .unwrap_or_else(|| site.api_url.clone());
-            let (ok, ms) = probe_url(&c, &target, false, Duration::from_secs(4)).await;
+            let (ok, ms) = probe_url(&c, &target, Duration::from_secs(4)).await;
             site.healthy = ok;
             site.latency_ms = ms;
             site
@@ -112,46 +98,6 @@ pub async fn probe_sites(sites: Vec<SourceSite>) -> Vec<SourceSite> {
     while let Some(res) = set.join_next().await {
         if let Ok(site) = res {
             out.push(site);
-        }
-    }
-
-    out.sort_by(|a, b| cmp_health_and_latency(a.healthy, a.latency_ms, b.healthy, b.latency_ms));
-    out
-}
-
-/// Concurrently probes the first episode URL of each `PlayLine` and sorts fastest playable streams first.
-/// Skips probing when there is only 1 line so movie details open instantly.
-pub async fn probe_play_lines(lines: Vec<PlayLine>) -> Vec<PlayLine> {
-    if lines.len() <= 1 {
-        return lines;
-    }
-    let Some(client) = probe_client() else {
-        return lines;
-    };
-
-    let sem = Arc::new(Semaphore::new(MAX_CONCURRENT_PROBES));
-    let mut set = JoinSet::new();
-    for mut line in lines {
-        let c = client.clone();
-        let sem_c = sem.clone();
-        set.spawn(async move {
-            let Ok(_permit) = sem_c.acquire_owned().await else {
-                return line;
-            };
-            if let Some(first) = line.episodes.first() {
-                let (ok, ms) =
-                    probe_url(&c, &first.stream_url, true, Duration::from_millis(1500)).await;
-                line.healthy = ok;
-                line.latency_ms = ms;
-            }
-            line
-        });
-    }
-
-    let mut out = Vec::new();
-    while let Some(res) = set.join_next().await {
-        if let Ok(line) = res {
-            out.push(line);
         }
     }
 

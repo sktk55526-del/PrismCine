@@ -34,19 +34,34 @@ pub struct CineDeckEngine {
 }
 
 impl CineDeckEngine {
-    fn resolve_target_site(&self, site_key: Option<&str>) -> Result<SourceSite, CoreError> {
-        let guard = self
-            .sites
-            .read()
-            .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
-        match site_key {
-            Some(k) => guard.iter().find(|s| s.key == k),
-            None => guard.iter().find(|s| s.enabled && s.healthy),
-        }
-        .cloned()
-        .ok_or_else(|| CoreError::InvalidInput {
-            msg: "No active source site configured".to_string(),
+    fn read_sites_lock(
+        &self,
+    ) -> Result<std::sync::RwLockReadGuard<'_, Vec<SourceSite>>, CoreError> {
+        self.sites.read().map_err(|e| CoreError::Storage {
+            msg: format!("sites read lock poisoned: {e}"),
         })
+    }
+
+    fn resolve_target_site(&self, site_key: Option<&str>) -> Result<SourceSite, CoreError> {
+        let guard = self.read_sites_lock()?;
+        match site_key {
+            Some(k) => {
+                guard
+                    .iter()
+                    .find(|s| s.key == k)
+                    .cloned()
+                    .ok_or_else(|| CoreError::InvalidInput {
+                        msg: format!("Unknown site key: {k}"),
+                    })
+            }
+            None => guard
+                .iter()
+                .find(|s| s.enabled && s.healthy)
+                .cloned()
+                .ok_or_else(|| CoreError::InvalidInput {
+                    msg: "No active source site configured".to_string(),
+                }),
+        }
     }
 }
 
@@ -100,11 +115,7 @@ impl CineDeckEngine {
             .and_then(|v| v.parse::<u32>().ok())
             .unwrap_or(120);
 
-        let sites = self
-            .sites
-            .read()
-            .map_err(|e| CoreError::Storage { msg: e.to_string() })?
-            .clone();
+        let sites = self.read_sites_lock()?.clone();
 
         Ok(AppConfig {
             subscription_url,
@@ -123,15 +134,16 @@ impl CineDeckEngine {
         skip_intro_sec: u32,
         skip_outro_sec: u32,
     ) -> Result<(), CoreError> {
-        self.storage
-            .set_setting("glass_opacity", &glass_opacity.clamp(15, 85).to_string())?;
-        self.storage
-            .set_setting("hw_decode", if hw_decode { "true" } else { "false" })?;
-        self.storage
-            .set_setting("skip_intro_sec", &skip_intro_sec.to_string())?;
-        self.storage
-            .set_setting("skip_outro_sec", &skip_outro_sec.to_string())?;
-        Ok(())
+        let opacity = glass_opacity.clamp(15, 85).to_string();
+        let hw = if hw_decode { "true" } else { "false" };
+        let intro = skip_intro_sec.to_string();
+        let outro = skip_outro_sec.to_string();
+        self.storage.set_settings_batch(&[
+            ("glass_opacity", &opacity),
+            ("hw_decode", hw),
+            ("skip_intro_sec", &intro),
+            ("skip_outro_sec", &outro),
+        ])
     }
 
     /// Loads a subscription JSON URL, probes all sites concurrently, and persists them.
@@ -203,9 +215,7 @@ impl CineDeckEngine {
             return Ok(Vec::new());
         }
         let sites: Vec<SourceSite> = self
-            .sites
-            .read()
-            .map_err(|e| CoreError::Storage { msg: e.to_string() })?
+            .read_sites_lock()?
             .iter()
             .filter(|s| s.enabled)
             .cloned()
@@ -241,17 +251,7 @@ impl CineDeckEngine {
         site_key: String,
         movie_id: String,
     ) -> Result<MovieDetail, CoreError> {
-        let site = self
-            .sites
-            .read()
-            .map_err(|e| CoreError::Storage { msg: e.to_string() })?
-            .iter()
-            .find(|s| s.key == site_key)
-            .cloned()
-            .ok_or_else(|| CoreError::InvalidInput {
-                msg: format!("Unknown site key: {site_key}"),
-            })?;
-
+        let site = self.resolve_target_site(Some(&site_key))?;
         self.rt.block_on(provider::fetch_detail(&site, &movie_id))
     }
 
@@ -277,9 +277,7 @@ impl CineDeckEngine {
     /// Starts the TV LAN QR push server on the given port (e.g. 9977).
     pub fn start_tv_push_server(&self, port: u16) -> Result<u16, CoreError> {
         let storage = self.storage.clone();
-        let cb = Arc::new(move |url: String| {
-            let _ = storage.set_setting("subscription_url", &url);
-        });
+        let cb = Arc::new(move |url: String| storage.set_setting("subscription_url", &url));
         self.rt
             .block_on(lan_server::start_lan_push_server(port, cb))
     }

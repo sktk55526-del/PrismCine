@@ -9,8 +9,10 @@ pub struct Storage {
 
 impl Storage {
     pub fn open<P: AsRef<Path>>(db_path: P) -> Result<Self, CoreError> {
-        let conn =
-            Connection::open(db_path).map_err(|e| CoreError::Storage { msg: e.to_string() })?;
+        let path = db_path.as_ref();
+        let conn = Connection::open(path).map_err(|e| CoreError::Storage {
+            msg: format!("open sqlite ({}): {e}", path.display()),
+        })?;
         let storage = Self {
             conn: Mutex::new(conn),
         };
@@ -91,6 +93,40 @@ impl Storage {
             .map_err(|e| CoreError::Storage {
                 msg: format!("set_setting({key}) exec: {e}"),
             })?;
+        Ok(())
+    }
+
+    pub fn set_settings_batch(&self, pairs: &[(&str, &str)]) -> Result<(), CoreError> {
+        if pairs.is_empty() {
+            return Ok(());
+        }
+        let conn = self.conn.lock().map_err(|e| CoreError::Storage {
+            msg: format!("set_settings_batch lock: {e}"),
+        })?;
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(|e| CoreError::Storage {
+                msg: format!("set_settings_batch begin tx: {e}"),
+            })?;
+        {
+            let mut stmt = tx
+                .prepare_cached(
+                    "INSERT INTO kv_settings (key, value) VALUES (?1, ?2)
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                )
+                .map_err(|e| CoreError::Storage {
+                    msg: format!("set_settings_batch prepare: {e}"),
+                })?;
+            for &(key, value) in pairs {
+                stmt.execute(params![key, value])
+                    .map_err(|e| CoreError::Storage {
+                        msg: format!("set_settings_batch({key}) exec: {e}"),
+                    })?;
+            }
+        }
+        tx.commit().map_err(|e| CoreError::Storage {
+            msg: format!("set_settings_batch commit: {e}"),
+        })?;
         Ok(())
     }
 
@@ -306,6 +342,18 @@ mod tests {
         assert_eq!(
             storage.get_setting("k1").expect("get updated").as_deref(),
             Some("v2")
+        );
+
+        storage
+            .set_settings_batch(&[("b1", "10"), ("b2", "true")])
+            .expect("batch set");
+        assert_eq!(
+            storage.get_setting("b1").expect("b1").as_deref(),
+            Some("10")
+        );
+        assert_eq!(
+            storage.get_setting("b2").expect("b2").as_deref(),
+            Some("true")
         );
 
         let movie = MovieSummary {

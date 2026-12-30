@@ -86,11 +86,12 @@ async fn read_http_request(stream: &mut TcpStream) -> ReadRequestOutcome {
                         }
                     })
                     .unwrap_or(0);
-                if pos + 4 + content_length > MAX_REQUEST_BYTES {
+                let total_len = pos.saturating_add(4).saturating_add(content_length);
+                if total_len > MAX_REQUEST_BYTES {
                     oversized = true;
                     break;
                 }
-                if buf.len() >= pos + 4 + content_length {
+                if buf.len() >= total_len {
                     break;
                 }
             }
@@ -111,7 +112,7 @@ async fn read_http_request(stream: &mut TcpStream) -> ReadRequestOutcome {
 /// Starts a lightweight LAN HTTP server so phones can scan the TV QR code and push a subscription URL.
 pub async fn start_lan_push_server<F>(port: u16, on_push: Arc<F>) -> Result<u16, CoreError>
 where
-    F: Fn(String) + Send + Sync + 'static,
+    F: Fn(String) -> Result<(), CoreError> + Send + Sync + 'static,
 {
     let listener = TcpListener::bind(("0.0.0.0", port))
         .await
@@ -132,9 +133,14 @@ where
                 continue;
             };
             let Ok(permit) = conn_sem.clone().try_acquire_owned() else {
-                let _ = stream
-                    .write_all(b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 4\r\n\r\nBusy")
+                tokio::spawn(async move {
+                    let _ = timeout(
+                        Duration::from_millis(500),
+                        stream.write_all(b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 4\r\n\r\nBusy"),
+                    )
                     .await;
+                    let _ = stream.shutdown().await;
+                });
                 continue;
             };
             let cb = on_push.clone();
@@ -156,9 +162,17 @@ where
                         let pushed_url = body.trim().to_string();
                         if pushed_url.starts_with("http://") || pushed_url.starts_with("https://") {
                             let cb_blocking = cb.clone();
-                            let _ =
-                                tokio::task::spawn_blocking(move || cb_blocking(pushed_url)).await;
-                            let resp = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nOK";
+                            let saved =
+                                tokio::task::spawn_blocking(move || cb_blocking(pushed_url))
+                                    .await
+                                    .ok()
+                                    .and_then(Result::ok)
+                                    .is_some();
+                            let resp = if saved {
+                                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nOK"
+                            } else {
+                                "HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 11\r\n\r\nSave Failed"
+                            };
                             let _ = stream.write_all(resp.as_bytes()).await;
                             return;
                         }
@@ -192,6 +206,7 @@ mod tests {
             0,
             Arc::new(move |url: String| {
                 rec_cb.lock().expect("lock").push(url);
+                Ok(())
             }),
         )
         .await
@@ -267,5 +282,53 @@ mod tests {
             "resp4={resp4}"
         );
         assert_eq!(received.lock().expect("lock").len(), 1);
+
+        // 5) Reject Content-Length = usize::MAX without integer overflow or wrap-around bypass
+        let overflow_req = format!(
+            "POST /push HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: {}\r\n\r\nhttps://evil.example/a.json",
+            usize::MAX
+        );
+        let mut s5 = TcpStream::connect(("127.0.0.1", port))
+            .await
+            .expect("connect5");
+        let _ = s5.write_all(overflow_req.as_bytes()).await;
+        let mut resp5_buf = [0u8; 256];
+        let n5 = s5.read(&mut resp5_buf).await.expect("read resp5");
+        let resp5 = String::from_utf8_lossy(&resp5_buf[..n5]);
+        assert!(
+            resp5.starts_with("HTTP/1.1 413 Payload Too Large"),
+            "resp5={resp5}"
+        );
+        assert_eq!(received.lock().expect("lock").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn returns_500_when_push_callback_fails() {
+        let port = start_lan_push_server(
+            0,
+            Arc::new(|_url: String| {
+                Err(CoreError::Storage {
+                    msg: "disk full".to_string(),
+                })
+            }),
+        )
+        .await
+        .expect("start failing server");
+
+        let body = "https://example.com/sub.json";
+        let req = format!(
+            "POST /push HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let mut s = TcpStream::connect(("127.0.0.1", port))
+            .await
+            .expect("connect");
+        s.write_all(req.as_bytes()).await.expect("write");
+        let mut resp = String::new();
+        s.read_to_string(&mut resp).await.expect("read");
+        assert!(
+            resp.starts_with("HTTP/1.1 500 Internal Server Error"),
+            "resp={resp}"
+        );
     }
 }

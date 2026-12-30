@@ -2,11 +2,11 @@ use crate::models::{
     CategoryItem, CoreError, Episode, MovieDetail, MovieSummary, PlayLine, SourceSite,
 };
 use base64::Engine as _;
-use regex::Regex;
+use regex::{Regex, RegexBuilder};
 use scraper::{ElementRef, Html, Selector};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::task::JoinSet;
 
@@ -373,27 +373,37 @@ fn is_direct_media_link(url: &str) -> bool {
     lower.contains(".m3u8") || lower.contains(".mp4")
 }
 
-/// Smart stream extractor for independent web player pages:
-/// 1) Custom regex if configured in rule
-/// 2) `MacCMS` `player_aaaa = { "url": "...", "encrypt": 0|1|2 }` (auto URL-decode & Base64-decode)
-/// 3) Direct `.m3u8` / `.mp4` URLs anywhere in HTML or JS (unescaping `\/`)
-#[must_use]
-pub fn extract_stream_url_from_html(html: &str, rule: &WebCrawlRule) -> Option<String> {
+const MAX_CUSTOM_REGEX_SIZE_BYTES: usize = 1 << 20;
+
+fn compile_play_regex(pattern: &str) -> Option<Regex> {
+    let trimmed = pattern.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    RegexBuilder::new(trimmed)
+        .size_limit(MAX_CUSTOM_REGEX_SIZE_BYTES)
+        .build()
+        .ok()
+}
+
+fn extract_stream_url_with_regex(
+    html: &str,
+    rule: &WebCrawlRule,
+    custom_re: Option<&Regex>,
+) -> Option<String> {
     let unescaped = html.replace("\\/", "/");
 
-    // 1) Custom regex from rule
-    if !rule.play_url_regex.trim().is_empty() {
-        if let Ok(re) = Regex::new(rule.play_url_regex.trim()) {
-            if let Some(caps) = re.captures(&unescaped) {
-                let matched = caps
-                    .get(1)
-                    .or_else(|| caps.get(0))
-                    .map(|m| m.as_str().trim());
-                if let Some(u) =
-                    matched.filter(|s| s.starts_with("http://") || s.starts_with("https://"))
-                {
-                    return Some(attach_headers_if_needed(u.to_string(), rule));
-                }
+    // 1) Custom regex from rule (size-bounded & precompiled when called in loops)
+    if let Some(re) = custom_re {
+        if let Some(caps) = re.captures(&unescaped) {
+            let matched = caps
+                .get(1)
+                .or_else(|| caps.get(0))
+                .map(|m| m.as_str().trim());
+            if let Some(u) =
+                matched.filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+            {
+                return Some(attach_headers_if_needed(u.to_string(), rule));
             }
         }
     }
@@ -437,6 +447,16 @@ pub fn extract_stream_url_from_html(html: &str, rule: &WebCrawlRule) -> Option<S
     }
 
     None
+}
+
+/// Smart stream extractor for independent web player pages:
+/// 1) Custom regex if configured in rule (compiled with 1 MiB size limit)
+/// 2) `MacCMS` `player_aaaa = { "url": "...", "encrypt": 0|1|2 }` (auto URL-decode & Base64-decode)
+/// 3) Direct `.m3u8` / `.mp4` URLs anywhere in HTML or JS (unescaping `\/`)
+#[must_use]
+pub fn extract_stream_url_from_html(html: &str, rule: &WebCrawlRule) -> Option<String> {
+    let custom_re = compile_play_regex(&rule.play_url_regex);
+    extract_stream_url_with_regex(html, rule, custom_re.as_ref())
 }
 
 pub fn fetch_categories(site: &SourceSite) -> Result<Vec<CategoryItem>, CoreError> {
@@ -582,6 +602,7 @@ async fn resolve_play_lines(
         return lines;
     }
 
+    let custom_re: Option<Arc<Regex>> = compile_play_regex(&rule.play_url_regex).map(Arc::new);
     for (line_idx, (line_name, raw_eps)) in raw_groups.into_iter().take(6).enumerate() {
         let all_eps: Vec<(String, String)> = raw_eps.into_iter().take(500).collect();
         let prefetch_n = if line_idx == 0 { 6 } else { 2 }.min(all_eps.len());
@@ -589,6 +610,7 @@ async fn resolve_play_lines(
         for (ep_i, (ep_title, ep_page_url)) in all_eps.iter().take(prefetch_n).cloned().enumerate()
         {
             let r_clone = rule.clone();
+            let play_re = custom_re.clone();
             set.spawn(async move {
                 if is_direct_media_link(&ep_page_url) {
                     return (
@@ -598,7 +620,9 @@ async fn resolve_play_lines(
                     );
                 }
                 if let Ok(page_html) = fetch_html(&r_clone, &ep_page_url).await {
-                    if let Some(stream) = extract_stream_url_from_html(&page_html, &r_clone) {
+                    if let Some(stream) =
+                        extract_stream_url_with_regex(&page_html, &r_clone, play_re.as_deref())
+                    {
                         return (ep_i, ep_title, stream);
                     }
                 }

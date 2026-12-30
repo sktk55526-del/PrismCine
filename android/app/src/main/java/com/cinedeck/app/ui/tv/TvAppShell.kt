@@ -2471,9 +2471,30 @@ private fun TvDetailContent(
     var isDiscoveringLines by remember(movie.id) { mutableStateOf(true) }
     var isSearchingPan4k by remember(movie.id) { mutableStateOf(false) }
     var pan4kTip by remember(movie.id) { mutableStateOf<String?>(null) }
+    var prefetchedPanLines by remember(movie.id) {
+        mutableStateOf(NetdiskPanRepository.getCachedPanPlayLines(movie.title).orEmpty())
+    }
     var showPanCookieDialog by remember(movie.id) { mutableStateOf(false) }
     var panCookieNotice by remember(movie.id) { mutableStateOf<String?>(null) }
     var pendingPanPlay by remember(movie.id) { mutableStateOf<(() -> Unit)?>(null) }
+
+    // 进详情页 700ms 后后台静默预搜真 4K 网盘线：用户点按钮时直接 0ms 瞬出选集
+    LaunchedEffect(movie.id) {
+        if (movie.siteKey.startsWith("cloud_") || movie.siteKey == "iptv") return@LaunchedEffect
+        if (prefetchedPanLines.isNotEmpty()) return@LaunchedEffect
+        delay(700)
+        val collected = mutableListOf<com.cinedeck.app.bridge.UiPlayLine>()
+        NetdiskPanRepository.discoverPanPlayLines(
+            context = detailContext,
+            movieTitle = movie.title,
+            onLineDiscovered = { line ->
+                if (collected.none { it.name == line.name }) {
+                    collected.add(line)
+                    prefetchedPanLines = collected.toList()
+                }
+            }
+        )
+    }
 
     fun orderedLinesForPlay(): List<com.cinedeck.app.bridge.UiPlayLine> {
         if (lines.isEmpty()) return emptyList()
@@ -2840,22 +2861,57 @@ private fun TvDetailContent(
                                 enabled = !isSearchingPan4k,
                                 onFocused = { isFocusInEpisodeGrid = false }
                             ) {
-                                detailScope.launch {
-                                    isSearchingPan4k = true
-                                    pan4kTip = "正在搜 4K 网盘…"
-                                    val (panLines, err) = NetdiskPanRepository.discoverPanPlayLines(detailContext, movie.title)
-                                    isSearchingPan4k = false
-                                    if (panLines.isNotEmpty()) {
-                                        val nonPan = lines.filterNot { l -> l.episodes.any { NetdiskPanRepository.isPanStreamUrl(it.streamUrl) } }
-                                        lines = panLines + nonPan
-                                        activeLineIdx = 0
-                                        val firstEp = panLines.first().episodes.firstOrNull()?.index ?: 1
-                                        if (panLines.first().episodes.none { it.index == selectedEp }) {
-                                            onSelectEp(firstEp)
+                                // 若后台已静默预搜就绪，直接 0ms 瞬切上屏！
+                                if (prefetchedPanLines.isNotEmpty()) {
+                                    val nonPan = lines.filterNot { l -> l.episodes.any { NetdiskPanRepository.isPanStreamUrl(it.streamUrl) } }
+                                    lines = prefetchedPanLines + nonPan
+                                    activeLineIdx = 0
+                                    val firstEp = prefetchedPanLines.first().episodes.firstOrNull()?.index ?: 1
+                                    if (prefetchedPanLines.first().episodes.none { it.index == selectedEp }) {
+                                        onSelectEp(firstEp)
+                                    }
+                                    pan4kTip = "已秒切 ${prefetchedPanLines.size} 条真 4K 网盘线"
+                                } else {
+                                    detailScope.launch {
+                                        isSearchingPan4k = true
+                                        pan4kTip = "极速搜 4K 网盘中…"
+                                        val streamed = mutableListOf<com.cinedeck.app.bridge.UiPlayLine>()
+                                        val (panLines, err) = NetdiskPanRepository.discoverPanPlayLines(
+                                            context = detailContext,
+                                            movieTitle = movie.title,
+                                            onLineDiscovered = { line ->
+                                                if (streamed.none { it.name == line.name }) {
+                                                    streamed.add(line)
+                                                    prefetchedPanLines = streamed.toList()
+                                                    val nonPan = lines.filterNot { l -> l.episodes.any { NetdiskPanRepository.isPanStreamUrl(it.streamUrl) } }
+                                                    lines = streamed.toList() + nonPan
+                                                    if (streamed.size == 1) {
+                                                        activeLineIdx = 0
+                                                        val firstEp = line.episodes.firstOrNull()?.index ?: 1
+                                                        if (line.episodes.none { it.index == selectedEp }) {
+                                                            onSelectEp(firstEp)
+                                                        }
+                                                    }
+                                                    pan4kTip = "已就绪 ${streamed.size} 条真 4K 线"
+                                                }
+                                            }
+                                        )
+                                        isSearchingPan4k = false
+                                        if (panLines.isNotEmpty()) {
+                                            prefetchedPanLines = panLines
+                                            val nonPan = lines.filterNot { l -> l.episodes.any { NetdiskPanRepository.isPanStreamUrl(it.streamUrl) } }
+                                            lines = panLines + nonPan
+                                            if (streamed.isEmpty()) {
+                                                activeLineIdx = 0
+                                                val firstEp = panLines.first().episodes.firstOrNull()?.index ?: 1
+                                                if (panLines.first().episodes.none { it.index == selectedEp }) {
+                                                    onSelectEp(firstEp)
+                                                }
+                                            }
+                                            pan4kTip = "已找到 ${panLines.size} 条真 4K 网盘线"
+                                        } else if (streamed.isEmpty()) {
+                                            pan4kTip = err ?: "暂未搜到该片 4K 网盘线"
                                         }
-                                        pan4kTip = "已找到 ${panLines.size} 条真 4K 网盘线"
-                                    } else {
-                                        pan4kTip = err ?: "暂未搜到该片 4K 网盘线"
                                     }
                                 }
                             }
@@ -2864,7 +2920,11 @@ private fun TvDetailContent(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (isSearchingPan4k) "搜 4K 网盘中…" else "⚡ 真 4K 网盘线",
+                            text = when {
+                                isSearchingPan4k -> "极速搜 4K 中…"
+                                prefetchedPanLines.isNotEmpty() -> "⚡ 真 4K 网盘线 · ${prefetchedPanLines.size}条就绪"
+                                else -> "⚡ 真 4K 网盘线"
+                            },
                             color = CineDeckColors.DeepNight,
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Bold

@@ -359,7 +359,12 @@ fun PanSearch4kView(
         detailJob?.cancel()
         detailJob = scope.launch {
             isSearchingLines = true
-            val res = NetdiskPanRepository.searchNetdisk4k(context, rawSearchText)
+            val res = NetdiskPanRepository.searchNetdisk4k(
+                context = context,
+                keyword = rawSearchText,
+                needPosters = item.posterUrl.isBlank(),
+                fastMode = true
+            )
             isSearchingLines = false
             searchLatencyMs = res.latencyMs
             if (res.errorMessage != null && res.results.isEmpty()) {
@@ -391,35 +396,22 @@ fun PanSearch4kView(
             }
             searchResults = sortedShares
 
-            // 自动展开前 3 条里第一条可用且含可播视频（或子目录）的分享，省去点到失效链接的麻烦
+            // 并发竞速展开前 3 条分享：谁最快出可播视频（~0.3s）立刻上屏，告别串行慢等
             isLoadingShare = true
-            var opened = false
-            val maxAutoProbe = minOf(sortedShares.size, 3)
-            for (idx in 0 until maxAutoProbe) {
-                val cand = sortedShares[idx]
-                val br = NetdiskPanRepository.browseShare(
-                    context = context,
-                    shareUrl = cand.shareUrl,
-                    passcode = cand.passcode,
-                    pdirFid = "0",
-                    existingStoken = "",
-                    autoDescend = true
-                )
-                if (br.errorMessage == null && br.files.any { it.isVideo || it.isDir }) {
-                    activeShareIdx = idx
-                    shareStoken = br.stoken
-                    shareTitle = br.shareTitle.ifBlank { item.title }
-                    dirStack = listOf("0" to shareTitle)
-                    shareFiles = br.files
-                    panProgressMap = CloudDriveRepository.loadMountProgressMap(context, "pan_${cand.provider.id}")
-                    opened = true
-                    break
-                }
-            }
+            val winner = NetdiskPanRepository.raceFirstPlayableShare(context, sortedShares, maxProbe = 3)
             isLoadingShare = false
-            if (!opened) {
+            if (winner != null) {
+                val (winIdx, br) = winner
+                val winShare = sortedShares[winIdx]
+                activeShareIdx = winIdx
+                shareStoken = br.stoken
+                shareTitle = br.shareTitle.ifBlank { item.title }
+                dirStack = listOf("0" to shareTitle)
+                shareFiles = br.files
+                panProgressMap = CloudDriveRepository.loadMountProgressMap(context, "pan_${winShare.provider.id}")
+            } else {
                 activeShareIdx = 0
-                shareError = "前 $maxAutoProbe 条分享可能已失效，请点击上方其他网盘线路尝试"
+                shareError = "前 ${minOf(sortedShares.size, 3)} 条分享可能已失效，请点击上方其他网盘线路尝试"
             }
         }
     }

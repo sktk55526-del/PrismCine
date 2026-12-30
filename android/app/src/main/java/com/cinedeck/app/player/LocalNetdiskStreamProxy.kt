@@ -158,15 +158,23 @@ object LocalNetdiskStreamProxy {
         if (!trimmed.startsWith("http://", true) && !trimmed.startsWith("https://", true)) return trimmed
         if (trimmed.startsWith("http://127.0.0.1")) return trimmed
         val lower = trimmed.lowercase()
-        if (lower.contains(".m3u8") || lower.contains("/m3u8?") || lower.contains("format=m3u8")) {
+        if (lower.contains(".m3u8") || lower.contains("/m3u8?") || lower.contains("format=m3u8") || lower.contains("hls")) {
             return trimmed
         }
         val port = runCatching { ensureStarted() }.getOrElse { return trimmed }
 
+        val extSuffix = trimmed.substringBefore('?').substringBefore('#')
+            .substringAfterLast('/', "")
+            .substringAfterLast('.', "")
+            .lowercase()
+            .takeIf { it in setOf("mp4", "mkv", "ts", "mov", "avi", "flv", "webm") }
+            ?.let { "/video.$it" }
+            .orEmpty()
+
         // Reuse existing target for identical URL + headers so ExoPlayer/IJK retries keep probe metadata & hot chunks
         val existing = targets.values.firstOrNull { it.url == trimmed && it.headers == headers }
         if (existing != null) {
-            return "http://127.0.0.1:$port/stream/${existing.id}"
+            return "http://127.0.0.1:$port/stream/${existing.id}$extSuffix"
         }
 
         if (targets.size >= MAX_REGISTERED_TARGETS) {
@@ -174,7 +182,7 @@ object LocalNetdiskStreamProxy {
         }
         val id = UUID.randomUUID().toString().replace("-", "").take(16)
         targets[id] = StreamTarget(id = id, url = trimmed, headers = HashMap(headers))
-        return "http://127.0.0.1:$port/stream/$id"
+        return "http://127.0.0.1:$port/stream/$id$extSuffix"
     }
 
     private fun buildUpstreamRequest(
@@ -215,10 +223,14 @@ object LocalNetdiskStreamProxy {
                     }
                     val contentType = resp.header("Content-Type")?.takeIf { it.isNotBlank() }
                         ?: "application/octet-stream"
+                    val isPlaylist = contentType.contains("mpegurl", ignoreCase = true) ||
+                        contentType.contains("m3u8", ignoreCase = true)
                     val contentRange = resp.header("Content-Range")
                     val totalFromRange = contentRange?.substringAfter('/', "")?.trim()?.toLongOrNull()
-                    val acceptsRanges = resp.code == 206 ||
-                        resp.header("Accept-Ranges").equals("bytes", ignoreCase = true)
+                    val acceptsRanges = !isPlaylist && (
+                        resp.code == 206 ||
+                            resp.header("Accept-Ranges").equals("bytes", ignoreCase = true)
+                        )
                     val totalLen = when {
                         totalFromRange != null && totalFromRange > 0L -> totalFromRange
                         resp.code == 200 -> resp.body?.contentLength()?.takeIf { it > 0L } ?: -1L
@@ -276,7 +288,7 @@ object LocalNetdiskStreamProxy {
                     }
                 }
 
-                val id = path.removePrefix("/stream/").trim()
+                val id = path.removePrefix("/stream/").substringBefore('/').trim()
                 val target = targets[id]
                 if (target == null) {
                     writeSimpleError(s, 404, "Not Found")
@@ -325,7 +337,7 @@ object LocalNetdiskStreamProxy {
                     return
                 }
 
-                serveMultiThreaded(s, target, meta, reqStart, reqEnd, !rangeHeader.isNullOrBlank())
+                serveMultiThreaded(s, target, meta, reqStart, reqEnd, !rangeHeader.isNullOrBlank(), rangeHeader)
             }.onFailure { err ->
                 if (err !is IOException) {
                     Log.w(TAG, "Client handler error: ${err.message}")
@@ -422,7 +434,8 @@ object LocalNetdiskStreamProxy {
         meta: ProbeMeta,
         reqStart: Long,
         reqEnd: Long,
-        isPartial: Boolean
+        isPartial: Boolean,
+        rawRangeHeader: String?
     ) {
         activeStreams.incrementAndGet()
         val cancelled = AtomicBoolean(false)
@@ -480,11 +493,16 @@ object LocalNetdiskStreamProxy {
             // Kick off initial 6 parallel workers immediately!
             submitNextChunks()
 
-            // Wait for the fast 256KB first chunk before sending 206 headers so upstream 403 errors propagate cleanly
+            // Wait for the fast 256KB first chunk before sending 206 headers; if multi-thread fails (e.g. CDN rejects 6 concurrent connections),
+            // cancel parallel workers and seamlessly fall back to single-connection pass-through on the same socket!
             val firstFuture = pending.removeFirstOrNull() ?: return
-            val firstBytes = firstFuture.get(25, TimeUnit.SECONDS)
+            val firstBytes = runCatching { firstFuture.get(20, TimeUnit.SECONDS) }.getOrNull()
             if (firstBytes == null || firstBytes.isEmpty()) {
-                writeSimpleError(socket, 502, "Upstream Stream Failed")
+                cancelled.set(true)
+                inFlightCalls.forEach { runCatching { it.cancel() } }
+                inFlightCalls.clear()
+                Log.w(TAG, "Multi-thread first chunk failed, falling back to single-thread pass-through")
+                passThroughSingle(socket, "GET", target, rawRangeHeader)
                 return
             }
 

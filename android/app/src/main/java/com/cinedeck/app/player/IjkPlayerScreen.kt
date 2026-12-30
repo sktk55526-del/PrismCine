@@ -196,7 +196,9 @@ fun IjkPlayerScreen(
     }
     var cloudRefreshAttempt by remember(rawStreamUrl) { mutableIntStateOf(0) }
     var manualPanModeTick by remember(rawStreamUrl) { mutableIntStateOf(0) }
+    var bypassNetdiskProxy by remember(rawStreamUrl, manualPanModeTick) { mutableStateOf(false) }
     var panPreferTranscode by remember { mutableStateOf(NetdiskPanRepository.getPreferTranscode(context)) }
+    var autoFailoverRequest by remember { mutableStateOf<Pair<Long, String>?>(null) }
     LaunchedEffect(rawStreamUrl, cloudRefreshAttempt, manualPanModeTick) {
         if (WebStreamSniffer.isSniffUrl(rawStreamUrl)) {
             isSniffing = true
@@ -242,7 +244,9 @@ fun IjkPlayerScreen(
             } else {
                 resolvedRawUrl = ""
                 isBuffering = false
-                toastMessage = panRes.errorMessage ?: "网盘 4K 直链获取失败"
+                val errMsg = panRes.errorMessage ?: "网盘 4K 直链获取失败"
+                toastMessage = errMsg
+                autoFailoverRequest = System.nanoTime() to errMsg
             }
         } else {
             isSniffing = false
@@ -253,24 +257,28 @@ fun IjkPlayerScreen(
         val parts = resolvedRawUrl.split("|")
         val cleanUrl = parts.firstOrNull()?.trim().orEmpty()
         val hdrs = mutableMapOf<String, String>()
+        var noProxy = false
         parts.drop(1).forEach { seg ->
             val idx = seg.indexOf('=')
             if (idx > 0) {
                 val k = seg.substring(0, idx).trim()
                 val rawV = seg.substring(idx + 1).trim()
                 val v = if (k.equals("Cookie", ignoreCase = true)) rawV.replace("%7C", "|", ignoreCase = true) else rawV
-                if (!k.equals("Subtitle", ignoreCase = true) && !k.equals("CloudPath", ignoreCase = true) && k.isNotEmpty() && v.isNotEmpty()) {
+                if (k.equals("NoProxy", ignoreCase = true)) {
+                    noProxy = v == "1" || v.equals("true", ignoreCase = true)
+                } else if (!k.equals("Subtitle", ignoreCase = true) && !k.equals("CloudPath", ignoreCase = true) && k.isNotEmpty() && v.isNotEmpty()) {
                     hdrs[k] = v
                 }
             }
         }
-        cleanUrl to hdrs
+        Triple(cleanUrl, hdrs, noProxy)
     }
-    val streamUrl = remember(parsedStreamParts.first, parsedStreamParts.second, adFilterEnabled, isLive, isNetdiskOrCloudStream) {
+    val noProxyFlag = parsedStreamParts.third
+    val streamUrl = remember(parsedStreamParts.first, parsedStreamParts.second, adFilterEnabled, isLive, isNetdiskOrCloudStream, noProxyFlag, bypassNetdiskProxy) {
         val clean = parsedStreamParts.first
         if (clean.isEmpty()) ""
-        else if (isNetdiskOrCloudStream) LocalNetdiskStreamProxy.wrapIfDirectNetdiskStream(clean, parsedStreamParts.second)
-        else if (isLive || parsedStreamParts.second.isNotEmpty()) clean
+        else if (isNetdiskOrCloudStream && !noProxyFlag && !bypassNetdiskProxy) LocalNetdiskStreamProxy.wrapIfDirectNetdiskStream(clean, parsedStreamParts.second)
+        else if (isNetdiskOrCloudStream || isLive || parsedStreamParts.second.isNotEmpty()) clean
         else LocalAdFilterProxy.wrapIfEnabled(clean, adFilterEnabled)
     }
     val isProxyBoosted = remember(streamUrl) { LocalNetdiskStreamProxy.isProxyUrl(streamUrl) }
@@ -349,8 +357,13 @@ fun IjkPlayerScreen(
                 false
             }
             setOnErrorListener { _, _, _ ->
-                if (
-                    (CloudDriveRepository.isCloudStreamUrl(rawStreamUrl) || NetdiskPanRepository.isPanStreamUrl(rawStreamUrl)) &&
+                if (isNetdiskOrCloudStream && isProxyBoosted && !bypassNetdiskProxy) {
+                    if (positionSec > 2.0) pendingResumeSec = positionSec
+                    bypassNetdiskProxy = true
+                    toastMessage = "当前网盘节点不支持并发，已自动切换直连模式…"
+                    true
+                } else if (
+                    isNetdiskOrCloudStream &&
                     cloudRefreshAttempt < 1
                 ) {
                     if (positionSec > 2.0) pendingResumeSec = positionSec
@@ -358,7 +371,8 @@ fun IjkPlayerScreen(
                     true
                 } else {
                     isBuffering = false
-                    toastMessage = "当前线路解码失败，建议切换其他线路"
+                    toastMessage = "当前线路解码失败，正在尝试切换备用线路…"
+                    autoFailoverRequest = System.nanoTime() to "当前线路解码失败"
                     true
                 }
             }
@@ -511,9 +525,11 @@ fun IjkPlayerScreen(
                     if (isLive) {
                         line.episodes.any { it.index == currentEpIdx && it.streamUrl.isNotBlank() }
                     } else {
-                        (line.episodes.any { it.index == currentEpIdx && it.streamUrl.isNotBlank() } ||
-                            line.episodes.getOrNull((currentEpIdx - 1).coerceAtLeast(0))?.streamUrl?.isNotBlank() == true ||
-                            (currentEpIdx <= 1 && line.episodes.firstOrNull()?.streamUrl?.isNotBlank() == true))
+                        val epUrl = line.episodes.find { it.index == currentEpIdx }?.streamUrl
+                            ?: line.episodes.getOrNull((currentEpIdx - 1).coerceAtLeast(0))?.streamUrl
+                            ?: if (currentEpIdx <= 1) line.episodes.firstOrNull()?.streamUrl else null
+                        !epUrl.isNullOrBlank() &&
+                            NetdiskPanRepository.requiredMissingCookieProvider(context, epUrl) == null
                     }
             }
             .sortedBy { it.value.pingMs ?: 9_999 }
@@ -525,6 +541,11 @@ fun IjkPlayerScreen(
         activeLineIdx = best.index
         toastMessage = "$reason，已自动无感切至「${best.value.name}」"
         return true
+    }
+
+    LaunchedEffect(autoFailoverRequest) {
+        val req = autoFailoverRequest ?: return@LaunchedEffect
+        tryAutoFailover(req.second)
     }
 
     LaunchedEffect(Unit) {

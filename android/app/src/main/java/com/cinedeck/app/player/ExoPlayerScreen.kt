@@ -302,8 +302,10 @@ fun ExoPlayerScreen(
     }
     var cloudRefreshAttempt by remember(rawStreamUrl) { mutableIntStateOf(0) }
     var manualPanModeTick by remember(rawStreamUrl) { mutableIntStateOf(0) }
+    var bypassNetdiskProxy by remember(rawStreamUrl, manualPanModeTick) { mutableStateOf(false) }
     var panPreferTranscode by remember { mutableStateOf(NetdiskPanRepository.getPreferTranscode(context)) }
     var slowPanHintShown by remember(rawStreamUrl, manualPanModeTick) { mutableStateOf(false) }
+    var autoFailoverRequest by remember { mutableStateOf<Pair<Long, String>?>(null) }
     LaunchedEffect(rawStreamUrl, cloudRefreshAttempt, manualPanModeTick) {
         if (activeSubtitleUrl == autoCloudSubtitleUrl) {
             activeSubtitleUrl = null
@@ -361,7 +363,9 @@ fun ExoPlayerScreen(
             } else {
                 resolvedRawUrl = ""
                 isBuffering = false
-                toastMessage = panRes.errorMessage ?: "网盘 4K 直链获取失败"
+                val errMsg = panRes.errorMessage ?: "网盘 4K 直链获取失败"
+                toastMessage = errMsg
+                autoFailoverRequest = System.nanoTime() to errMsg
             }
         } else {
             isSniffing = false
@@ -373,6 +377,7 @@ fun ExoPlayerScreen(
         val cleanUrl = parts.firstOrNull()?.trim().orEmpty()
         val hdrs = mutableMapOf<String, String>()
         var inlineSub: String? = null
+        var noProxy = false
         parts.drop(1).forEach { seg ->
             val idx = seg.indexOf('=')
             if (idx > 0) {
@@ -383,25 +388,28 @@ fun ExoPlayerScreen(
                     if (v.isNotEmpty()) inlineSub = v
                 } else if (k.equals("CloudPath", ignoreCase = true)) {
                     // Metadata token used for cloud drive resume tracking, not an HTTP header
+                } else if (k.equals("NoProxy", ignoreCase = true)) {
+                    noProxy = v == "1" || v.equals("true", ignoreCase = true)
                 } else if (k.isNotEmpty() && v.isNotEmpty()) {
                     hdrs[k] = v
                 }
             }
         }
-        Triple(cleanUrl, hdrs, inlineSub)
+        Triple(cleanUrl, hdrs, inlineSub to noProxy)
     }
-    LaunchedEffect(parsedStreamParts.third) {
-        val sub = parsedStreamParts.third
+    LaunchedEffect(parsedStreamParts.third.first) {
+        val sub = parsedStreamParts.third.first
         if (!sub.isNullOrBlank() && activeSubtitleUrl.isNullOrBlank()) {
             activeSubtitleUrl = sub
             autoCloudSubtitleUrl = sub
         }
     }
-    val streamUrl = remember(parsedStreamParts.first, parsedStreamParts.second, adFilterEnabled, isLive, isNetdiskOrCloudStream) {
+    val noProxyFlag = parsedStreamParts.third.second
+    val streamUrl = remember(parsedStreamParts.first, parsedStreamParts.second, adFilterEnabled, isLive, isNetdiskOrCloudStream, noProxyFlag, bypassNetdiskProxy) {
         val clean = parsedStreamParts.first
         if (clean.isEmpty()) ""
-        else if (isNetdiskOrCloudStream) LocalNetdiskStreamProxy.wrapIfDirectNetdiskStream(clean, parsedStreamParts.second)
-        else if (isLive || parsedStreamParts.second.isNotEmpty()) clean
+        else if (isNetdiskOrCloudStream && !noProxyFlag && !bypassNetdiskProxy) LocalNetdiskStreamProxy.wrapIfDirectNetdiskStream(clean, parsedStreamParts.second)
+        else if (isNetdiskOrCloudStream || isLive || parsedStreamParts.second.isNotEmpty()) clean
         else LocalAdFilterProxy.wrapIfEnabled(clean, adFilterEnabled)
     }
     val isProxyBoosted = remember(streamUrl) { LocalNetdiskStreamProxy.isProxyUrl(streamUrl) }
@@ -603,9 +611,11 @@ fun ExoPlayerScreen(
                     if (isLive) {
                         line.episodes.any { it.index == currentEpIdx && it.streamUrl.isNotBlank() }
                     } else {
-                        (line.episodes.any { it.index == currentEpIdx && it.streamUrl.isNotBlank() } ||
-                            line.episodes.getOrNull((currentEpIdx - 1).coerceAtLeast(0))?.streamUrl?.isNotBlank() == true ||
-                            (currentEpIdx <= 1 && line.episodes.firstOrNull()?.streamUrl?.isNotBlank() == true))
+                        val epUrl = line.episodes.find { it.index == currentEpIdx }?.streamUrl
+                            ?: line.episodes.getOrNull((currentEpIdx - 1).coerceAtLeast(0))?.streamUrl
+                            ?: if (currentEpIdx <= 1) line.episodes.firstOrNull()?.streamUrl else null
+                        !epUrl.isNullOrBlank() &&
+                            NetdiskPanRepository.requiredMissingCookieProvider(context, epUrl) == null
                     }
             }
             .sortedBy { it.value.pingMs ?: 9_999 }
@@ -617,6 +627,11 @@ fun ExoPlayerScreen(
         activeLineIdx = best.index
         toastMessage = "$reason，已自动无感切至「${best.value.name}」"
         return true
+    }
+
+    LaunchedEffect(autoFailoverRequest) {
+        val req = autoFailoverRequest ?: return@LaunchedEffect
+        tryAutoFailover(req.second)
     }
 
     // 250ms 实时同步进度、缓冲进度、真实应用网速、卡顿自动切最快线、下一集预加载与断点续播
@@ -817,9 +832,16 @@ fun ExoPlayerScreen(
                     toastMessage = "直播流波动，已自动重新对齐最新画面"
                     return
                 }
+                // 若网盘 6 线程加速代理遇到不支持并发/风控的 CDN 节点，先零感知降级为单线程直连重试
+                if (isNetdiskOrCloudStream && isProxyBoosted && !bypassNetdiskProxy) {
+                    if (positionSec > 2.0) pendingResumeSec = positionSec
+                    bypassNetdiskProxy = true
+                    toastMessage = "当前网盘节点不支持并发，已自动切换直连模式…"
+                    return
+                }
                 // 网盘 4K 直链暂停过久过期（403/410/IO 错误）时，自动静默续签新鲜直链并跳回原进度
                 if (
-                    (CloudDriveRepository.isCloudStreamUrl(rawStreamUrl) || NetdiskPanRepository.isPanStreamUrl(rawStreamUrl)) &&
+                    isNetdiskOrCloudStream &&
                     cloudRefreshAttempt < 1
                 ) {
                     if (positionSec > 2.0) pendingResumeSec = positionSec

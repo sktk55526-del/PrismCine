@@ -483,13 +483,14 @@ object NetdiskPanRepository {
             return@withContext emptyList<UiPlayLine>() to "暂未搜到「$cleanTitle」的夸克/UC 4K 网盘资源"
         }
 
-        // 优先探测片名相关且画质评分最高的 4 条分享（并发竞速，最快那条立刻上屏）
+        // 优先探测「已登录网盘」且片名相关、画质评分最高的 4 条分享（并发竞速，最快那条立刻上屏）
+        val loggedInSet = configuredProviders(context).toSet()
         val normTitle = cleanTitle.lowercase().replace(Regex("""[\s:：·\-—_()（）《》\[\]【】]"""), "")
         val prioritized = searchRes.results
             .sortedByDescending { r ->
                 val nr = r.title.lowercase().replace(Regex("""[\s:：·\-—_()（）《》\[\]【】]"""), "")
                 val titleBonus = if (normTitle.length >= 2 && nr.contains(normTitle)) 100 else 0
-                titleBonus + scoreSearchResult(r)
+                titleBonus + scoreSearchResult(r, loggedInSet)
             }
             .take(4)
 
@@ -531,7 +532,8 @@ object NetdiskPanRepository {
 
                     val qTag = videos.first().qualityBadge.ifBlank { share.qualityBadge }.ifBlank { "原画" }
                     val provShort = share.provider.shortLabel
-                    val lineName = "⚡ ${provShort}$qTag·线${idx + 1}"
+                    val loginTag = if (loggedInSet.isNotEmpty() && share.provider !in loggedInSet) "·需登录" else ""
+                    val lineName = "⚡ ${provShort}$qTag$loginTag·线${idx + 1}"
                     val line = UiPlayLine(
                         name = lineName,
                         pingMs = searchRes.latencyMs.coerceAtLeast(1),
@@ -699,7 +701,8 @@ object NetdiskPanRepository {
     private fun scoreSearchResult(r: PanSearchResult, loggedInProviders: Set<NetdiskProvider> = emptySet()): Int {
         var score = 0
         val lower = r.title.lowercase()
-        if (r.provider in loggedInProviders) score += 60
+        // 已登录的网盘绝对优先，绝不让未登录盘的 4K+杜比+原盘 抢占已登录盘的位置
+        if (r.provider in loggedInProviders) score += 500
         if (lower.contains("4k") || lower.contains("2160p") || lower.contains("uhd")) score += 50
         if (lower.contains("杜比") || lower.contains("dv") || lower.contains("hdr")) score += 25
         if (lower.contains("原盘") || lower.contains("remux") || lower.contains("蓝光")) score += 20
@@ -1707,7 +1710,7 @@ object NetdiskPanRepository {
                         }
                     }
                 }
-                bestUrl?.let { "$it|Referer=$referer|User-Agent=$pcUa|Cookie=$safeCookie" }
+                bestUrl?.let { "$it|Referer=$referer|User-Agent=$pcUa|Cookie=$safeCookie|NoProxy=1" }
             }
         }.getOrNull()
     }
@@ -1972,7 +1975,7 @@ object NetdiskPanRepository {
                         }
                     }
                 }
-                bestUrl?.let { "$it|Referer=https://www.alipan.com/|User-Agent=$BROWSER_UA" }
+                bestUrl?.let { "$it|Referer=https://www.alipan.com/|User-Agent=$BROWSER_UA|NoProxy=1" }
             }
         }.getOrNull()
     }
@@ -2391,13 +2394,16 @@ object NetdiskPanRepository {
             }
         }.getOrNull()
 
-        val chosen = if (preferTranscode) {
-            fetch115VideoM3u8() ?: fetch115Direct()
+        val (chosen, isTranscode) = if (preferTranscode) {
+            val m3u8 = fetch115VideoM3u8()
+            if (!m3u8.isNullOrBlank()) m3u8 to true else fetch115Direct() to false
         } else {
-            fetch115Direct() ?: fetch115VideoM3u8()
+            val direct = fetch115Direct()
+            if (!direct.isNullOrBlank()) direct to false else fetch115VideoM3u8() to true
         }
         return if (!chosen.isNullOrBlank()) {
-            PanResolveResult(playableRawUrl = "$chosen|Referer=https://115.com/|User-Agent=$BROWSER_UA|Cookie=$safeCookie")
+            val proxyFlag = if (isTranscode) "|NoProxy=1" else ""
+            PanResolveResult(playableRawUrl = "$chosen|Referer=https://115.com/|User-Agent=$BROWSER_UA|Cookie=$safeCookie$proxyFlag")
         } else {
             PanResolveResult(errorMessage = "获取 115 播放直链失败，请检查 115 账号登录态或 VIP 权限")
         }

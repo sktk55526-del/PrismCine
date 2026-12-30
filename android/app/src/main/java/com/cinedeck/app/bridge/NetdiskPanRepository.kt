@@ -14,6 +14,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -227,6 +229,13 @@ object NetdiskPanRepository {
     )
 
     private val httpClient = OkHttpClient.Builder()
+        .dispatcher(
+            Dispatcher().apply {
+                maxRequests = 40
+                maxRequestsPerHost = 12
+            }
+        )
+        .connectionPool(ConnectionPool(10, 60, TimeUnit.SECONDS))
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(16, TimeUnit.SECONDS)
         .writeTimeout(10, TimeUnit.SECONDS)
@@ -1380,29 +1389,33 @@ object NetdiskPanRepository {
                     ).firstOrNull()
                 }
 
-                // Step D: 获取真实播放链接（默认优先真 4K 原画直链，失败或用户偏好时自动走云端转码流；统一 pcUa 保证视频与字幕头一致不 403）
-                var playableUrl: String? = null
-                if (preferTranscode) {
-                    playableUrl = fetchTranscodePlayUrl(host, pr, fr, savedVideoFid, cookie, pcUa, referer, safeCookie)
-                }
-                if (playableUrl.isNullOrBlank()) {
-                    val rawDownload = fetchRawDownloadUrl(host, pr, fr, savedVideoFid, cookie, pcUa, referer)
-                    if (!rawDownload.isNullOrBlank()) {
-                        playableUrl = "$rawDownload|Referer=$referer|User-Agent=$pcUa|Cookie=$safeCookie"
+                // Step D: 并行拉取视频直链与外挂字幕直链，减少一次串行网络往返（默认 6 线程原画直连，失败或用户偏好时走云端转码秒播）
+                val (playableUrl, subUrl) = coroutineScope {
+                    val subDeferred = savedSubFid?.let { sf ->
+                        async(Dispatchers.IO) {
+                            fetchRawDownloadUrl(host, pr, fr, sf, cookie, pcUa, referer)
+                        }
                     }
-                }
-                if (playableUrl.isNullOrBlank() && !preferTranscode) {
-                    playableUrl = fetchTranscodePlayUrl(host, pr, fr, savedVideoFid, cookie, pcUa, referer, safeCookie)
+                    var resolvedPlayUrl: String? = null
+                    if (preferTranscode) {
+                        resolvedPlayUrl = fetchTranscodePlayUrl(host, pr, fr, savedVideoFid, cookie, pcUa, referer, safeCookie)
+                    }
+                    if (resolvedPlayUrl.isNullOrBlank()) {
+                        val rawDownload = fetchRawDownloadUrl(host, pr, fr, savedVideoFid, cookie, pcUa, referer)
+                        if (!rawDownload.isNullOrBlank()) {
+                            resolvedPlayUrl = "$rawDownload|Referer=$referer|User-Agent=$pcUa|Cookie=$safeCookie"
+                        }
+                    }
+                    if (resolvedPlayUrl.isNullOrBlank() && !preferTranscode) {
+                        resolvedPlayUrl = fetchTranscodePlayUrl(host, pr, fr, savedVideoFid, cookie, pcUa, referer, safeCookie)
+                    }
+                    resolvedPlayUrl to subDeferred?.await()
                 }
 
                 if (playableUrl.isNullOrBlank()) {
                     return@withContext PanResolveResult(
                         errorMessage = "获取 ${provider.label} 4K 直链失败，请检查账号状态或切换「转码秒播」模式"
                     )
-                }
-
-                val subUrl = savedSubFid?.let { sf ->
-                    fetchRawDownloadUrl(host, pr, fr, sf, cookie, pcUa, referer)
                 }
 
                 val finalRes = PanResolveResult(playableRawUrl = playableUrl, subtitleUrl = subUrl)
@@ -1595,9 +1608,9 @@ object NetdiskPanRepository {
         }
         if (taskId.isBlank()) return emptyList()
 
-        // Poll async save task until status == 2
-        for (retry in 0 until 15) {
-            delay(350L)
+        // Poll async save task until status == 2 (fast initial backoff saves 500ms~1.5s on startup)
+        for (retry in 0 until 18) {
+            delay(if (retry < 5) 120L else if (retry < 10) 220L else 350L)
             val taskUrl = "$host/1/clouddrive/task?pr=$pr&fr=$fr&task_id=$taskId&retry_index=$retry"
             val tReq = Request.Builder()
                 .url(taskUrl)

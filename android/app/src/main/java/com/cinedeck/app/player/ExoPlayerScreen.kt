@@ -253,9 +253,9 @@ fun ExoPlayerScreen(
 
         val exoPlayer = remember {
 
-        // 直播快启缓冲（1.5s 起播 / 3s 重缓冲）+ 快速失败重试（2 次），坏源秒失败触发自动切备用台源
-        val minBuf = if (isLive) 12_000 else (deviceProfile?.minBufferMs ?: 15_000)
-        val maxBuf = if (isLive) 30_000 else (deviceProfile?.maxBufferMs ?: 45_000)
+        // 直播快启缓冲（1.5s 起播 / 3s 重缓冲）；点播/网盘 4K 给足 60s 缓冲上限防晚高峰抖动
+        val minBuf = if (isLive) 12_000 else (deviceProfile?.minBufferMs ?: 18_000)
+        val maxBuf = if (isLive) 30_000 else (deviceProfile?.maxBufferMs?.coerceAtLeast(60_000) ?: 60_000)
         val startBuf = if (isLive) 1_500 else (deviceProfile?.playbackStartMs ?: 500)
         val rebufMs = if (isLive) 3_000 else (deviceProfile?.rebufferMs ?: 1_000)
 
@@ -291,9 +291,9 @@ fun ExoPlayerScreen(
         ?: currentLine?.episodes?.getOrNull((currentEpIdx - 1).coerceAtLeast(0))
         ?: currentLine?.episodes?.firstOrNull()
     val rawStreamUrl = currentEpisode?.streamUrl?.trim().orEmpty()
-    val needsAsyncResolve = WebStreamSniffer.isSniffUrl(rawStreamUrl) ||
-        CloudDriveRepository.isCloudStreamUrl(rawStreamUrl) ||
-        NetdiskPanRepository.isPanStreamUrl(rawStreamUrl)
+    val isPanStream = NetdiskPanRepository.isPanStreamUrl(rawStreamUrl)
+    val isNetdiskOrCloudStream = isPanStream || CloudDriveRepository.isCloudStreamUrl(rawStreamUrl)
+    val needsAsyncResolve = WebStreamSniffer.isSniffUrl(rawStreamUrl) || isNetdiskOrCloudStream
     var resolvedRawUrl by remember(rawStreamUrl) {
         mutableStateOf(if (needsAsyncResolve) "" else rawStreamUrl)
     }
@@ -301,7 +301,10 @@ fun ExoPlayerScreen(
         mutableStateOf(needsAsyncResolve)
     }
     var cloudRefreshAttempt by remember(rawStreamUrl) { mutableIntStateOf(0) }
-    LaunchedEffect(rawStreamUrl, cloudRefreshAttempt) {
+    var manualPanModeTick by remember(rawStreamUrl) { mutableIntStateOf(0) }
+    var panPreferTranscode by remember { mutableStateOf(NetdiskPanRepository.getPreferTranscode(context)) }
+    var slowPanHintShown by remember(rawStreamUrl, manualPanModeTick) { mutableStateOf(false) }
+    LaunchedEffect(rawStreamUrl, cloudRefreshAttempt, manualPanModeTick) {
         if (activeSubtitleUrl == autoCloudSubtitleUrl) {
             activeSubtitleUrl = null
             autoCloudSubtitleUrl = null
@@ -336,11 +339,15 @@ fun ExoPlayerScreen(
                 isBuffering = false
                 toastMessage = "网盘直链获取失败，请检查 Alist 服务或 Token"
             }
-        } else if (NetdiskPanRepository.isPanStreamUrl(rawStreamUrl)) {
+        } else if (isPanStream) {
             isSniffing = true
             isBuffering = true
-            toastMessage = if (cloudRefreshAttempt > 0) "4K 直链已过期，正在自动重拉续播…" else "正在秒转存并提取 4K 原画直链…"
-            if (cloudRefreshAttempt > 0) {
+            toastMessage = when {
+                cloudRefreshAttempt > 0 -> "4K 直链已过期，正在自动重拉续播…"
+                manualPanModeTick > 0 -> if (panPreferTranscode) "正在切换云端转码秒播流…" else "正在切换 6 线程原画直连…"
+                else -> if (panPreferTranscode) "正在获取云端转码秒播流…" else "正在提取 4K 直链并启动 6 线程加速…"
+            }
+            if (cloudRefreshAttempt > 0 || manualPanModeTick > 0) {
                 NetdiskPanRepository.invalidateResolveCache(rawStreamUrl)
             }
             val panRes = NetdiskPanRepository.resolvePanStream(context, rawStreamUrl)
@@ -354,7 +361,7 @@ fun ExoPlayerScreen(
             } else {
                 resolvedRawUrl = ""
                 isBuffering = false
-                toastMessage = panRes.errorMessage ?: "夸克/UC 4K 直链获取失败"
+                toastMessage = panRes.errorMessage ?: "网盘 4K 直链获取失败"
             }
         } else {
             isSniffing = false
@@ -370,7 +377,8 @@ fun ExoPlayerScreen(
             val idx = seg.indexOf('=')
             if (idx > 0) {
                 val k = seg.substring(0, idx).trim()
-                val v = seg.substring(idx + 1).trim()
+                val rawV = seg.substring(idx + 1).trim()
+                val v = if (k.equals("Cookie", ignoreCase = true)) rawV.replace("%7C", "|", ignoreCase = true) else rawV
                 if (k.equals("Subtitle", ignoreCase = true)) {
                     if (v.isNotEmpty()) inlineSub = v
                 } else if (k.equals("CloudPath", ignoreCase = true)) {
@@ -389,12 +397,14 @@ fun ExoPlayerScreen(
             autoCloudSubtitleUrl = sub
         }
     }
-    val streamUrl = remember(parsedStreamParts.first, adFilterEnabled, isLive) {
+    val streamUrl = remember(parsedStreamParts.first, parsedStreamParts.second, adFilterEnabled, isLive, isNetdiskOrCloudStream) {
         val clean = parsedStreamParts.first
         if (clean.isEmpty()) ""
+        else if (isNetdiskOrCloudStream) LocalNetdiskStreamProxy.wrapIfDirectNetdiskStream(clean, parsedStreamParts.second)
         else if (isLive || parsedStreamParts.second.isNotEmpty()) clean
         else LocalAdFilterProxy.wrapIfEnabled(clean, adFilterEnabled)
     }
+    val isProxyBoosted = remember(streamUrl) { LocalNetdiskStreamProxy.isProxyUrl(streamUrl) }
 
     fun commitSeek(fraction: Float) {
         if (durationSec > 0.0) {
@@ -446,11 +456,17 @@ fun ExoPlayerScreen(
         }
         isBuffering = true
         val defaultUa = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36"
-        val customUa = parsedStreamParts.second.entries
-            .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
-        val otherHeaders = parsedStreamParts.second.filterKeys { !it.equals("User-Agent", ignoreCase = true) }
-        httpFactory.setUserAgent(customUa ?: defaultUa)
-        httpFactory.setDefaultRequestProperties(otherHeaders)
+        if (LocalNetdiskStreamProxy.isProxyUrl(streamUrl)) {
+            // Headers (Cookie / Referer / User-Agent) are attached by LocalNetdiskStreamProxy's 6 upstream workers
+            httpFactory.setUserAgent(defaultUa)
+            httpFactory.setDefaultRequestProperties(emptyMap())
+        } else {
+            val customUa = parsedStreamParts.second.entries
+                .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
+            val otherHeaders = parsedStreamParts.second.filterKeys { !it.equals("User-Agent", ignoreCase = true) }
+            httpFactory.setUserAgent(customUa ?: defaultUa)
+            httpFactory.setDefaultRequestProperties(otherHeaders)
+        }
         val builder = MediaItem.Builder().setUri(Uri.parse(streamUrl))
         if (streamUrl.contains(".m3u8", ignoreCase = true) || streamUrl.contains("/m3u8?", ignoreCase = true)) {
             builder.setMimeType(MimeTypes.APPLICATION_M3U8)
@@ -623,6 +639,10 @@ fun ExoPlayerScreen(
             val stallLimit = if (isLive) 18 else 120
             if (isBuffering && !isPaused && !isSeeking && !dpadSeeking && streamUrl.isNotBlank()) {
                 stallTicks++
+                if (isPanStream && !panPreferTranscode && !slowPanHintShown && stallTicks == 24 && netSpeedBytes < 900_000.0) {
+                    slowPanHintShown = true
+                    toastMessage = "当前网盘原画节点较慢，可点底部「⚡ 6线程原画」一键切换云端转码秒播"
+                }
                 if (stallTicks >= stallLimit) {
                     stallTicks = 0
                     tryAutoFailover(if (isLive) "当前直播源卡顿" else "当前线路卡顿")
@@ -637,13 +657,18 @@ fun ExoPlayerScreen(
                 seekSliderValue = if (dur > 0.0) (pos / dur).toFloat().coerceIn(0f, 1f) else 0f
             }
 
-            // 真实下载网速（每 500ms 刷新一次避免抖动）
+            // 真实下载网速（每 500ms 刷新一次避免抖动；网盘多线程代理优先展示真实 6 线程聚合速度）
             tick++
             if (tick % 2 == 0) {
                 val nowRx = TrafficStats.getUidRxBytes(uid).coerceAtLeast(0L)
                 val nowTs = System.currentTimeMillis()
                 val dt = (nowTs - lastTs).coerceAtLeast(1L)
-                netSpeedBytes = ((nowRx - lastRx).coerceAtLeast(0L) * 1000.0) / dt
+                val uidSpeed = ((nowRx - lastRx).coerceAtLeast(0L) * 1000.0) / dt
+                netSpeedBytes = if (isProxyBoosted) {
+                    maxOf(uidSpeed, LocalNetdiskStreamProxy.currentSpeedBytesPerSec())
+                } else {
+                    uidSpeed
+                }
                 lastRx = nowRx
                 lastTs = nowTs
             }
@@ -1139,6 +1164,8 @@ fun ExoPlayerScreen(
             val centerText = if (isSeeking || dpadSeeking) {
                 val totalStr = if (durationSec > 0) exoFormatTime(durationSec) else "--:--"
                 "SEEK  ${exoFormatTime(previewSec)} / $totalStr  ·  $speedText"
+            } else if (isProxyBoosted) {
+                "⚡ ${LocalNetdiskStreamProxy.WORKER_THREADS}线程加速缓冲 · $speedText"
             } else {
                 "BUFFERING · 正在缓冲视频流 · $speedText"
             }
@@ -1973,6 +2000,36 @@ fun ExoPlayerScreen(
                                 .padding(horizontal = 14.dp),
                             contentAlignment = Alignment.Center
                         ) { Text(if (isLiveFav) "★ 已收藏" else "☆ 收藏频道", color = if (isLiveFav) CineDeckColors.AccentGold else CineDeckColors.TextPrimary, fontSize = 12.sp) }
+                    }
+                    if (isPanStream && !isLive) {
+                        Box(
+                            modifier = Modifier
+                                .height(34.dp)
+                                .focusProperties {
+                                    down = FocusRequester.Cancel
+                                    if (!anyDrawerOpen) up = backBtnFocusRequester
+                                }
+                                .tvFocusClickable(shape = pillShape) {
+                                    val next = !panPreferTranscode
+                                    panPreferTranscode = next
+                                    NetdiskPanRepository.setPreferTranscode(context, next)
+                                    if (positionSec > 2.0) pendingResumeSec = positionSec
+                                    manualPanModeTick += 1
+                                    toastMessage = if (next) "已切换「☁ 云端转码秒播」，保留进度重连中…" else "已切换「⚡ 6线程原画直连」，保留进度重连中…"
+                                }
+                                .clip(pillShape)
+                                .background(if (panPreferTranscode) Color(0xCC1E2C24) else CineDeckColors.AccentAmber.copy(alpha = 0.22f))
+                                .border(1.dp, if (panPreferTranscode) Color(0xFF4ADE80) else CineDeckColors.AccentAmber, pillShape)
+                                .padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (panPreferTranscode) "☁ 云端转码" else "⚡ 6线程原画",
+                                color = if (panPreferTranscode) Color(0xFF86EFAC) else CineDeckColors.AccentGold,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                     if (!isLive) {
                         Box(

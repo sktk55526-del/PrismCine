@@ -185,9 +185,9 @@ fun IjkPlayerScreen(
         ?: currentLine?.episodes?.getOrNull((currentEpIdx - 1).coerceAtLeast(0))
         ?: currentLine?.episodes?.firstOrNull()
     val rawStreamUrl = currentEpisode?.streamUrl?.trim().orEmpty()
-    val needsAsyncResolve = WebStreamSniffer.isSniffUrl(rawStreamUrl) ||
-        CloudDriveRepository.isCloudStreamUrl(rawStreamUrl) ||
-        NetdiskPanRepository.isPanStreamUrl(rawStreamUrl)
+    val isPanStream = NetdiskPanRepository.isPanStreamUrl(rawStreamUrl)
+    val isNetdiskOrCloudStream = isPanStream || CloudDriveRepository.isCloudStreamUrl(rawStreamUrl)
+    val needsAsyncResolve = WebStreamSniffer.isSniffUrl(rawStreamUrl) || isNetdiskOrCloudStream
     var resolvedRawUrl by remember(rawStreamUrl) {
         mutableStateOf(if (needsAsyncResolve) "" else rawStreamUrl)
     }
@@ -195,7 +195,9 @@ fun IjkPlayerScreen(
         mutableStateOf(needsAsyncResolve)
     }
     var cloudRefreshAttempt by remember(rawStreamUrl) { mutableIntStateOf(0) }
-    LaunchedEffect(rawStreamUrl, cloudRefreshAttempt) {
+    var manualPanModeTick by remember(rawStreamUrl) { mutableIntStateOf(0) }
+    var panPreferTranscode by remember { mutableStateOf(NetdiskPanRepository.getPreferTranscode(context)) }
+    LaunchedEffect(rawStreamUrl, cloudRefreshAttempt, manualPanModeTick) {
         if (WebStreamSniffer.isSniffUrl(rawStreamUrl)) {
             isSniffing = true
             isBuffering = true
@@ -222,11 +224,15 @@ fun IjkPlayerScreen(
                 isBuffering = false
                 toastMessage = "网盘直链获取失败，请检查 Alist 服务或 Token"
             }
-        } else if (NetdiskPanRepository.isPanStreamUrl(rawStreamUrl)) {
+        } else if (isPanStream) {
             isSniffing = true
             isBuffering = true
-            toastMessage = if (cloudRefreshAttempt > 0) "4K 直链已过期，正在自动重拉续播…" else "正在秒转存并提取 4K 原画直链…"
-            if (cloudRefreshAttempt > 0) {
+            toastMessage = when {
+                cloudRefreshAttempt > 0 -> "4K 直链已过期，正在自动重拉续播…"
+                manualPanModeTick > 0 -> if (panPreferTranscode) "正在切换云端转码秒播流…" else "正在切换 6 线程原画直连…"
+                else -> if (panPreferTranscode) "正在获取云端转码秒播流…" else "正在提取 4K 直链并启动 6 线程加速…"
+            }
+            if (cloudRefreshAttempt > 0 || manualPanModeTick > 0) {
                 NetdiskPanRepository.invalidateResolveCache(rawStreamUrl)
             }
             val panRes = NetdiskPanRepository.resolvePanStream(context, rawStreamUrl)
@@ -236,7 +242,7 @@ fun IjkPlayerScreen(
             } else {
                 resolvedRawUrl = ""
                 isBuffering = false
-                toastMessage = panRes.errorMessage ?: "夸克/UC 4K 直链获取失败"
+                toastMessage = panRes.errorMessage ?: "网盘 4K 直链获取失败"
             }
         } else {
             isSniffing = false
@@ -251,7 +257,8 @@ fun IjkPlayerScreen(
             val idx = seg.indexOf('=')
             if (idx > 0) {
                 val k = seg.substring(0, idx).trim()
-                val v = seg.substring(idx + 1).trim()
+                val rawV = seg.substring(idx + 1).trim()
+                val v = if (k.equals("Cookie", ignoreCase = true)) rawV.replace("%7C", "|", ignoreCase = true) else rawV
                 if (!k.equals("Subtitle", ignoreCase = true) && !k.equals("CloudPath", ignoreCase = true) && k.isNotEmpty() && v.isNotEmpty()) {
                     hdrs[k] = v
                 }
@@ -259,12 +266,14 @@ fun IjkPlayerScreen(
         }
         cleanUrl to hdrs
     }
-    val streamUrl = remember(parsedStreamParts.first, adFilterEnabled, isLive) {
+    val streamUrl = remember(parsedStreamParts.first, parsedStreamParts.second, adFilterEnabled, isLive, isNetdiskOrCloudStream) {
         val clean = parsedStreamParts.first
         if (clean.isEmpty()) ""
+        else if (isNetdiskOrCloudStream) LocalNetdiskStreamProxy.wrapIfDirectNetdiskStream(clean, parsedStreamParts.second)
         else if (isLive || parsedStreamParts.second.isNotEmpty()) clean
         else LocalAdFilterProxy.wrapIfEnabled(clean, adFilterEnabled)
     }
+    val isProxyBoosted = remember(streamUrl) { LocalNetdiskStreamProxy.isProxyUrl(streamUrl) }
 
     fun releasePlayer() {
         playerRef.value?.let { p ->
@@ -291,7 +300,7 @@ fun IjkPlayerScreen(
             setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "start-on-prepared", 1L)
             setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "enable-accurate-seek", 0L)
             setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "packet-buffering", 1L)
-            setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "max-buffer-size", 15L * 1024L * 1024L)
+            setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "max-buffer-size", if (isNetdiskOrCloudStream) 24L * 1024L * 1024L else 15L * 1024L * 1024L)
             setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "reconnect", 1L)
             setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "reconnect_streamed", 1L)
             setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "reconnect_delay_max", 3L)
@@ -299,13 +308,17 @@ fun IjkPlayerScreen(
             setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "probesize", if (isLive) 1_048_576L else 409_600L)
             setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "analyzeduration", if (isLive) 1_500_000L else 600_000L)
             val defaultUa = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36"
-            val customUa = parsedStreamParts.second.entries
-                .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
-            setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "user_agent", customUa ?: defaultUa)
-            val extraHdrs = parsedStreamParts.second.filterKeys { !it.equals("User-Agent", ignoreCase = true) }
-            if (extraHdrs.isNotEmpty()) {
-                val hdrStr = extraHdrs.entries.joinToString("\r\n") { "${it.key}: ${it.value}" } + "\r\n"
-                setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "headers", hdrStr)
+            if (LocalNetdiskStreamProxy.isProxyUrl(url)) {
+                setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "user_agent", defaultUa)
+            } else {
+                val customUa = parsedStreamParts.second.entries
+                    .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
+                setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "user_agent", customUa ?: defaultUa)
+                val extraHdrs = parsedStreamParts.second.filterKeys { !it.equals("User-Agent", ignoreCase = true) }
+                if (extraHdrs.isNotEmpty()) {
+                    val hdrStr = extraHdrs.entries.joinToString("\r\n") { "${it.key}: ${it.value}" } + "\r\n"
+                    setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "headers", hdrStr)
+                }
             }
             setAudioStreamType(AudioManager.STREAM_MUSIC)
             setDisplay(holder)
@@ -607,7 +620,12 @@ fun IjkPlayerScreen(
                 val nowRx = TrafficStats.getUidRxBytes(uid).coerceAtLeast(0L)
                 val nowTs = System.currentTimeMillis()
                 val dt = (nowTs - lastTs).coerceAtLeast(1L)
-                netSpeedBytes = ((nowRx - lastRx).coerceAtLeast(0L) * 1000.0) / dt
+                val uidSpeed = ((nowRx - lastRx).coerceAtLeast(0L) * 1000.0) / dt
+                netSpeedBytes = if (isProxyBoosted) {
+                    maxOf(uidSpeed, LocalNetdiskStreamProxy.currentSpeedBytesPerSec())
+                } else {
+                    uidSpeed
+                }
                 lastRx = nowRx
                 lastTs = nowTs
             }
@@ -996,6 +1014,8 @@ fun IjkPlayerScreen(
             val speedText = if (netSpeedBytes > 1024.0) ijkFormatSpeed(netSpeedBytes) else "连接中..."
             val centerText = if (isSeeking || dpadSeeking) {
                 "SEEK  ${ijkFormatTime(previewSec)} / ${if (durationSec > 0) ijkFormatTime(durationSec) else "--:--"}  ·  $speedText"
+            } else if (isProxyBoosted) {
+                "⚡ ${LocalNetdiskStreamProxy.WORKER_THREADS}线程加速 · IJK 缓冲中 · $speedText"
             } else {
                 "BUFFERING · IJK 缓冲中 · $speedText"
             }
@@ -1631,6 +1651,36 @@ fun IjkPlayerScreen(
                                 .padding(horizontal = 14.dp),
                             contentAlignment = Alignment.Center
                         ) { Text(if (isLiveFav) "★ 已收藏" else "☆ 收藏频道", color = if (isLiveFav) CineDeckColors.AccentGold else CineDeckColors.TextPrimary, fontSize = 12.sp) }
+                    }
+                    if (isPanStream && !isLive) {
+                        Box(
+                            modifier = Modifier
+                                .height(34.dp)
+                                .focusProperties {
+                                    down = FocusRequester.Cancel
+                                    if (!anyDrawerOpen) up = backBtnFocusRequester
+                                }
+                                .tvFocusClickable(shape = pillShape) {
+                                    val next = !panPreferTranscode
+                                    panPreferTranscode = next
+                                    NetdiskPanRepository.setPreferTranscode(context, next)
+                                    if (positionSec > 2.0) pendingResumeSec = positionSec
+                                    manualPanModeTick += 1
+                                    toastMessage = if (next) "已切换「☁ 云端转码秒播」，保留进度重连中…" else "已切换「⚡ 6线程原画直连」，保留进度重连中…"
+                                }
+                                .clip(pillShape)
+                                .background(if (panPreferTranscode) Color(0xCC1E2C24) else CineDeckColors.AccentAmber.copy(alpha = 0.22f))
+                                .border(1.dp, if (panPreferTranscode) Color(0xFF4ADE80) else CineDeckColors.AccentAmber, pillShape)
+                                .padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (panPreferTranscode) "☁ 云端转码" else "⚡ 6线程原画",
+                                color = if (panPreferTranscode) Color(0xFF86EFAC) else CineDeckColors.AccentGold,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                     if (!isLive) {
                         Box(

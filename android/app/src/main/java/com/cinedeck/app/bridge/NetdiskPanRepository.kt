@@ -1,6 +1,7 @@
 package com.cinedeck.app.bridge
 
 import android.content.Context
+import android.util.Base64
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -13,6 +14,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -25,9 +27,18 @@ import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
-enum class NetdiskProvider(val id: String, val label: String) {
-    QUARK("quark", "夸克网盘"),
-    UC("uc", "UC 网盘");
+enum class NetdiskProvider(
+    val id: String,
+    val label: String,
+    val shortLabel: String,
+    val credentialName: String,
+    val credentialHint: String
+) {
+    QUARK("quark", "夸克网盘", "夸克", "Cookie", "登录 pan.quark.cn 复制完整 Cookie"),
+    UC("uc", "UC 网盘", "UC", "Cookie", "登录 drive.uc.cn 复制完整 Cookie"),
+    ALIYUN("aliyun", "阿里云盘", "阿里", "Refresh Token", "粘贴阿里云盘 32 位 Refresh Token"),
+    PAN115("115", "115 网盘", "115", "Cookie", "登录 115.com 复制 Cookie（含 UID / CID / SEID）"),
+    PAN123("123", "123 云盘", "123", "账号:密码 / Token", "填「手机号:密码」或直接粘贴 Bearer Token");
 
     companion object {
         fun fromId(id: String?): NetdiskProvider =
@@ -38,6 +49,11 @@ enum class NetdiskProvider(val id: String, val label: String) {
             return when {
                 lower.contains("pan.quark.cn/s/") -> QUARK
                 lower.contains("drive.uc.cn/s/") -> UC
+                lower.contains("alipan.com/s/") || lower.contains("aliyundrive.com/s/") -> ALIYUN
+                lower.contains("115.com/s/") || lower.contains("115cdn.com/s/") || lower.contains("anxia.com/s/") -> PAN115
+                lower.contains("123pan.com/s/") || lower.contains("123pan.cn/s/") ||
+                    lower.contains("123684.com/s/") || lower.contains("123865.com/s/") ||
+                    lower.contains("123912.com/s/") || lower.contains("123685.com/s/") -> PAN123
                 else -> null
             }
         }
@@ -134,8 +150,12 @@ object NetdiskPanRepository {
     private const val PREFS_NAME = "prismcine_prefs"
     private const val KEY_QUARK_COOKIE = "netdisk_quark_cookie"
     private const val KEY_UC_COOKIE = "netdisk_uc_cookie"
+    private const val KEY_ALIYUN_TOKEN = "netdisk_aliyun_token"
+    private const val KEY_115_COOKIE = "netdisk_115_cookie"
+    private const val KEY_123_TOKEN = "netdisk_123_token"
     private const val KEY_PANSOU_URL = "netdisk_pansou_url"
     private const val KEY_PREFER_TRANSCODE = "netdisk_prefer_transcode"
+    private val SEARCH_CLOUD_TYPES = listOf("quark", "uc", "aliyun", "115", "123")
     private const val TEMP_DIR_NAME = "PrismCine临时"
     private const val MAX_TEMP_FILES = 12
     const val PAN_SCHEME = "pan://"
@@ -214,7 +234,15 @@ object NetdiskPanRepository {
     // Cache temp folder fid per provider+cookieHash (guarded by Mutex to prevent duplicate folders on concurrent play + pre-resolve)
     private val tempFolderCache = ConcurrentHashMap<String, String>()
     private val tempFolderMutex = Mutex()
-    private data class TempFileEntry(val fid: String, val name: String, val sizeBytes: Long)
+    private data class TempFileEntry(val fid: String, val name: String, val sizeBytes: Long, val pickCode: String = "")
+
+    // Cached Aliyun OAuth access token & driveId (auto-refreshed from 32-char refresh_token)
+    private data class AliyunAuthSession(val accessToken: String, val driveId: String, val nickName: String, val expiresAtMs: Long)
+    private val aliyunAuthCache = ConcurrentHashMap<Int, AliyunAuthSession>()
+
+    // Cached 123Pan Bearer JWT token (from phone:password sign-in or raw token)
+    private data class Pan123AuthSession(val bearerToken: String, val expiresAtMs: Long)
+    private val pan123AuthCache = ConcurrentHashMap<Int, Pan123AuthSession>()
 
     // Bounded LRU cache (5 min TTL) for PanSou search results to prevent rate-limit 403s on repeat taps
     private data class SearchCacheEntry(val response: PanSearchResponse, val expiresAtMs: Long)
@@ -475,7 +503,7 @@ object NetdiskPanRepository {
                     }
 
                     val qTag = videos.first().qualityBadge.ifBlank { share.qualityBadge }.ifBlank { "原画" }
-                    val provShort = if (share.provider == NetdiskProvider.QUARK) "夸克" else "UC"
+                    val provShort = share.provider.shortLabel
                     val lineName = "⚡ ${provShort}$qTag·线${idx + 1}"
                     val line = UiPlayLine(
                         name = lineName,
@@ -550,22 +578,36 @@ object NetdiskPanRepository {
         }
     }
 
-    fun getCookie(context: Context, provider: NetdiskProvider): String {
-        val key = if (provider == NetdiskProvider.QUARK) KEY_QUARK_COOKIE else KEY_UC_COOKIE
-        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(key, "").orEmpty().trim()
+    private fun prefKeyFor(provider: NetdiskProvider): String = when (provider) {
+        NetdiskProvider.QUARK -> KEY_QUARK_COOKIE
+        NetdiskProvider.UC -> KEY_UC_COOKIE
+        NetdiskProvider.ALIYUN -> KEY_ALIYUN_TOKEN
+        NetdiskProvider.PAN115 -> KEY_115_COOKIE
+        NetdiskProvider.PAN123 -> KEY_123_TOKEN
     }
 
+    fun getCookie(context: Context, provider: NetdiskProvider): String =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(prefKeyFor(provider), "").orEmpty().trim()
+
     fun saveCookie(context: Context, provider: NetdiskProvider, cookie: String) {
-        val key = if (provider == NetdiskProvider.QUARK) KEY_QUARK_COOKIE else KEY_UC_COOKIE
         val cleaned = cookie.trim().replace("\r", "").replace("\n", "")
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putString(key, cleaned)
+            .putString(prefKeyFor(provider), cleaned)
             .apply()
         tempFolderCache.keys.filter { it.startsWith("${provider.id}_") }.forEach { tempFolderCache.remove(it) }
+        if (provider == NetdiskProvider.ALIYUN) aliyunAuthCache.clear()
+        if (provider == NetdiskProvider.PAN123) pan123AuthCache.clear()
         resolveCache.clear()
+        discoveredLinesCache.clear()
     }
+
+    fun configuredProviders(context: Context): List<NetdiskProvider> =
+        NetdiskProvider.entries.filter { getCookie(context, it).isNotBlank() }
+
+    fun hasAnyConfiguredProvider(context: Context): Boolean =
+        NetdiskProvider.entries.any { getCookie(context, it).isNotBlank() }
 
     fun getPanSouBaseUrl(context: Context): String {
         val custom = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -627,14 +669,21 @@ object NetdiskPanRepository {
         return NSFW_BLOCK.none { t.contains(it, ignoreCase = true) }
     }
 
-    private fun scoreSearchResult(r: PanSearchResult): Int {
+    private fun scoreSearchResult(r: PanSearchResult, loggedInProviders: Set<NetdiskProvider> = emptySet()): Int {
         var score = 0
         val lower = r.title.lowercase()
+        if (r.provider in loggedInProviders) score += 60
         if (lower.contains("4k") || lower.contains("2160p") || lower.contains("uhd")) score += 50
         if (lower.contains("杜比") || lower.contains("dv") || lower.contains("hdr")) score += 25
         if (lower.contains("原盘") || lower.contains("remux") || lower.contains("蓝光")) score += 20
         if (lower.contains("2k") || lower.contains("1080p")) score += 10
-        if (r.provider == NetdiskProvider.QUARK) score += 8
+        when (r.provider) {
+            NetdiskProvider.QUARK -> score += 10
+            NetdiskProvider.ALIYUN -> score += 8
+            NetdiskProvider.PAN115 -> score += 8
+            NetdiskProvider.PAN123 -> score += 7
+            NetdiskProvider.UC -> score += 5
+        }
         if (r.posterUrl.isNotBlank()) score += 5
         return score
     }
@@ -681,6 +730,8 @@ object NetdiskPanRepository {
                 searchCache.remove(cacheKey)
             }
 
+            val loggedInSet = configuredProviders(context).toSet()
+            val cloudTypesCsv = SEARCH_CLOUD_TYPES.joinToString(",")
             val encKw = URLEncoder.encode(kw, "UTF-8")
             val mirrorList = buildList {
                 add(primaryBase)
@@ -701,14 +752,14 @@ object NetdiskPanRepository {
                     if (srcIdx > 0) delay(500L)
                     val postBody = JSONObject().apply {
                         put("kw", kw)
-                        put("cloud_types", JSONArray(listOf("quark", "uc")))
+                        put("cloud_types", JSONArray(SEARCH_CLOUD_TYPES))
                         put("res", "merge")
                         put("refresh", false)
                         if (srcMode != "all") put("src", srcMode)
                     }.toString()
 
                     for ((mIdx, base) in mirrorList.withIndex()) {
-                        val getUrl = "$base/api/search?kw=$encKw&cloud_types=quark,uc&res=merge&refresh=false" +
+                        val getUrl = "$base/api/search?kw=$encKw&cloud_types=$cloudTypesCsv&res=merge&refresh=false" +
                             if (srcMode != "all") "&src=$srcMode" else ""
                         val attempts = if (mIdx == 0) listOf(true to 0L, false to 900L) else listOf(true to 600L, false to 900L)
                         for ((usePost, backoffMs) in attempts) {
@@ -744,7 +795,13 @@ object NetdiskPanRepository {
                                     val merged = data.optJSONObject("merged_by_type") ?: JSONObject()
 
                                     val dedup = LinkedHashMap<String, PanSearchResult>()
-                                    listOf("quark" to NetdiskProvider.QUARK, "uc" to NetdiskProvider.UC).forEach { (key, prov) ->
+                                    listOf(
+                                        "quark" to NetdiskProvider.QUARK,
+                                        "uc" to NetdiskProvider.UC,
+                                        "aliyun" to NetdiskProvider.ALIYUN,
+                                        "115" to NetdiskProvider.PAN115,
+                                        "123" to NetdiskProvider.PAN123
+                                    ).forEach { (key, prov) ->
                                         val arr = merged.optJSONArray(key) ?: return@forEach
                                         for (i in 0 until arr.length()) {
                                             val o = arr.optJSONObject(i) ?: continue
@@ -754,7 +811,7 @@ object NetdiskPanRepository {
                                             if (pwdId.isBlank()) continue
                                             val note = o.optString("note").trim().ifBlank { kw }
                                             if (!isSafeTitle(note)) continue
-                                            val passcode = o.optString("password").trim().ifBlank { extractPasscode(note) }
+                                            val passcode = o.optString("password").trim().ifBlank { extractPasscode(url).ifBlank { extractPasscode(note) } }
                                             val src = o.optString("source").trim()
                                                 .removePrefix("plugin:")
                                                 .removePrefix("tg:")
@@ -784,7 +841,7 @@ object NetdiskPanRepository {
                                         runCatching { doubanDeferred.await() }.getOrDefault(emptyList())
                                     } else emptyList()
                                     val enriched = dedup.values
-                                        .sortedByDescending { scoreSearchResult(it) }
+                                        .sortedByDescending { scoreSearchResult(it, loggedInSet) }
                                         .map { item ->
                                             if (doubanHits.isEmpty()) item
                                             else {
@@ -814,41 +871,112 @@ object NetdiskPanRepository {
             }
         }
 
-    /** 2) 验证夸克 / UC Cookie 是否有效 */
+    /** 2) 验证五大网盘（夸克 / UC / 阿里云盘 / 115 / 123）登录凭证是否有效 */
     suspend fun verifyAccount(provider: NetdiskProvider, cookie: String): PanAccountInfo =
         withContext(Dispatchers.IO) {
             val clean = cookie.trim()
-            if (clean.isBlank()) return@withContext PanAccountInfo(false, message = "请先粘贴 ${provider.label} Cookie")
-            val url = if (provider == NetdiskProvider.QUARK) {
-                "https://pan.quark.cn/account/info?fr=pc&platform=pc"
-            } else {
-                "https://drive.uc.cn/account/info?fr=pc&platform=pc"
+            if (clean.isBlank()) {
+                return@withContext PanAccountInfo(false, message = "请先填写 ${provider.label} ${provider.credentialName}")
             }
-            val ref = if (provider == NetdiskProvider.QUARK) "https://pan.quark.cn/" else "https://drive.uc.cn/"
-            return@withContext try {
-                val req = Request.Builder()
-                    .url(url)
-                    .get()
-                    .header("User-Agent", BROWSER_UA)
-                    .header("Referer", ref)
-                    .header("Cookie", clean)
-                    .build()
-                httpClient.newCall(req).execute().use { resp ->
-                    val txt = resp.body?.string().orEmpty()
-                    val json = JSONObject(txt)
-                    val ok = json.optBoolean("success", false)
-                    val data = json.optJSONObject("data")
-                    val nick = data?.optString("nickname").orEmpty().trim()
-                    if (ok && nick.isNotBlank()) {
-                        PanAccountInfo(true, nick, "验证成功 · 已登录账号：$nick")
-                    } else {
-                        PanAccountInfo(false, message = "Cookie 无效或已过期，请重新从网页版复制完整 Cookie")
-                    }
-                }
-            } catch (e: Exception) {
-                PanAccountInfo(false, message = "校验失败：${e.message}")
+            return@withContext when (provider) {
+                NetdiskProvider.QUARK, NetdiskProvider.UC -> verifyQuarkOrUcAccount(provider, clean)
+                NetdiskProvider.ALIYUN -> verifyAliyunAccount(clean)
+                NetdiskProvider.PAN115 -> verify115Account(clean)
+                NetdiskProvider.PAN123 -> verify123Account(clean)
             }
         }
+
+    private fun verifyQuarkOrUcAccount(provider: NetdiskProvider, clean: String): PanAccountInfo {
+        val url = if (provider == NetdiskProvider.QUARK) {
+            "https://pan.quark.cn/account/info?fr=pc&platform=pc"
+        } else {
+            "https://drive.uc.cn/account/info?fr=pc&platform=pc"
+        }
+        val ref = if (provider == NetdiskProvider.QUARK) "https://pan.quark.cn/" else "https://drive.uc.cn/"
+        return try {
+            val req = Request.Builder()
+                .url(url)
+                .get()
+                .header("User-Agent", BROWSER_UA)
+                .header("Referer", ref)
+                .header("Cookie", clean)
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val txt = resp.body?.string().orEmpty()
+                val json = JSONObject(txt)
+                val ok = json.optBoolean("success", false)
+                val data = json.optJSONObject("data")
+                val nick = data?.optString("nickname").orEmpty().trim()
+                if (ok && nick.isNotBlank()) {
+                    PanAccountInfo(true, nick, "验证成功 · 已登录 ${provider.label}：$nick")
+                } else {
+                    PanAccountInfo(false, message = "Cookie 无效或已过期，请重新从网页版复制完整 Cookie")
+                }
+            }
+        } catch (e: Exception) {
+            PanAccountInfo(false, message = "校验失败：${e.message}")
+        }
+    }
+
+    private fun verifyAliyunAccount(refreshToken: String): PanAccountInfo {
+        val session = refreshAliyunSession(null, refreshToken, forceRefresh = true)
+            ?: return PanAccountInfo(false, message = "阿里云盘 Refresh Token 无效或已过期（应为 32 位字符）")
+        val nick = session.nickName.ifBlank { "阿里云盘用户" }
+        return PanAccountInfo(true, nick, "验证成功 · 已登录阿里云盘：$nick")
+    }
+
+    private fun verify115Account(cookie: String): PanAccountInfo {
+        return try {
+            val req = Request.Builder()
+                .url("https://my.115.com/?ct=ajax&ac=nav")
+                .get()
+                .header("User-Agent", BROWSER_UA)
+                .header("Referer", "https://115.com/")
+                .header("Cookie", cookie)
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val j = JSONObject(resp.body?.string().orEmpty())
+                val ok = j.optBoolean("state", false)
+                val nick = j.optJSONObject("data")?.optString("user_name").orEmpty().trim()
+                if (ok && nick.isNotBlank()) {
+                    PanAccountInfo(true, nick, "验证成功 · 已登录 115 网盘：$nick")
+                } else {
+                    PanAccountInfo(false, message = "115 Cookie 无效或已过期，请确保包含 UID / CID / SEID")
+                }
+            }
+        } catch (e: Exception) {
+            PanAccountInfo(false, message = "115 校验失败：${e.message}")
+        }
+    }
+
+    private fun verify123Account(credential: String): PanAccountInfo {
+        val token = ensure123BearerToken(credential, forceRefresh = true)
+            ?: return PanAccountInfo(false, message = "123 云盘登录失败，请检查「手机号:密码」或 Bearer Token")
+        return try {
+            val req = Request.Builder()
+                .url("https://www.123pan.com/b/api/user/info")
+                .get()
+                .header("User-Agent", BROWSER_UA)
+                .header("Referer", "https://www.123pan.com/")
+                .header("Authorization", "Bearer $token")
+                .header("platform", "android")
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val j = JSONObject(resp.body?.string().orEmpty())
+                if (j.optInt("code", -1) == 0) {
+                    val data = j.optJSONObject("data")
+                    val nick = data?.optString("Nickname").orEmpty().trim()
+                        .ifBlank { data?.optString("Passport").orEmpty().trim() }
+                        .ifBlank { "123云盘用户" }
+                    PanAccountInfo(true, nick, "验证成功 · 已登录 123 云盘：$nick")
+                } else {
+                    PanAccountInfo(false, message = "123 云盘凭证无效：${j.optString("message").ifBlank { "请重试" }}")
+                }
+            }
+        } catch (e: Exception) {
+            PanAccountInfo(false, message = "123 云盘校验失败：${e.message}")
+        }
+    }
 
     private fun shareApiHost(provider: NetdiskProvider): Triple<String, String, String> =
         if (provider == NetdiskProvider.QUARK) {
@@ -871,7 +999,7 @@ object NetdiskPanRepository {
             "https://drive.uc.cn" to "https://drive.uc.cn/s/$pwdId"
         }
 
-    /** 3) 展开夸克 / UC 分享链接里的文件列表（免 Cookie 可直接看目录、4K 标签与体积；若根目录仅 1 个套娃文件夹则自动进一层） */
+    /** 3) 展开五大网盘（夸克 / UC / 阿里云盘 / 115 / 123）分享链接目录（均免登录浏览 + 自动穿透最多 4 层套娃目录） */
     suspend fun browseShare(
         context: Context,
         shareUrl: String,
@@ -881,9 +1009,10 @@ object NetdiskPanRepository {
         autoDescend: Boolean = true
     ): PanShareBrowseResponse = withContext(Dispatchers.IO) {
         val provider = NetdiskProvider.detectFromUrl(shareUrl)
-            ?: return@withContext PanShareBrowseResponse(errorMessage = "暂仅支持夸克（pan.quark.cn）与 UC（drive.uc.cn）分享链接")
+            ?: return@withContext PanShareBrowseResponse(errorMessage = "暂仅支持夸克、UC、阿里云盘、115、123 云盘分享链接")
         val pwdId = extractPwdId(shareUrl)
         if (pwdId.isBlank()) return@withContext PanShareBrowseResponse(errorMessage = "无法识别分享链接 ID")
+        val effectivePasscode = passcode.trim().ifBlank { extractPasscode(shareUrl) }
 
         val dirCacheKey = "${provider.id}_${pwdId}_$pdirFid"
         val nowMs = System.currentTimeMillis()
@@ -892,11 +1021,34 @@ object NetdiskPanRepository {
             shareDirCache.remove(dirCacheKey)
         }
 
+        val resp = when (provider) {
+            NetdiskProvider.ALIYUN -> browseAliyunShare(pwdId, effectivePasscode, pdirFid, existingStoken, autoDescend)
+            NetdiskProvider.PAN115 -> browse115Share(context, pwdId, effectivePasscode, pdirFid, autoDescend)
+            NetdiskProvider.PAN123 -> browse123Share(pwdId, effectivePasscode, pdirFid, autoDescend)
+            NetdiskProvider.QUARK, NetdiskProvider.UC -> browseQuarkOrUcShare(
+                context, provider, pwdId, effectivePasscode, pdirFid, existingStoken, autoDescend
+            )
+        }
+        if (resp.errorMessage == null && resp.files.isNotEmpty()) {
+            shareDirCache[dirCacheKey] = ShareDirCacheEntry(resp, System.currentTimeMillis() + 2 * 60 * 1000L)
+        }
+        resp
+    }
+
+    private fun browseQuarkOrUcShare(
+        context: Context,
+        provider: NetdiskProvider,
+        pwdId: String,
+        passcode: String,
+        pdirFid: String,
+        existingStoken: String,
+        autoDescend: Boolean
+    ): PanShareBrowseResponse {
         val (host, pr, fr) = shareApiHost(provider)
         val (origin, referer) = shareOriginAndReferer(provider, pwdId)
         val cookie = getCookie(context, provider)
 
-        try {
+        return try {
             var stoken = existingStoken
             var shareTitle = ""
             if (stoken.isBlank()) {
@@ -918,7 +1070,7 @@ object NetdiskPanRepository {
                     val code = j.optInt("code", -1)
                     if (code != 0 && j.optInt("status", 0) != 200) {
                         val msg = j.optString("message").ifBlank { "分享可能已失效或需要提取码" }
-                        return@withContext PanShareBrowseResponse(errorMessage = "打开分享失败：$msg")
+                        return PanShareBrowseResponse(errorMessage = "打开分享失败：$msg")
                     }
                     val d = j.optJSONObject("data") ?: JSONObject()
                     stoken = d.optString("stoken").trim()
@@ -926,7 +1078,7 @@ object NetdiskPanRepository {
                 }
             }
             if (stoken.isBlank()) {
-                return@withContext PanShareBrowseResponse(errorMessage = "分享已失效或被取消，请换一条资源")
+                return PanShareBrowseResponse(errorMessage = "分享已失效或被取消，请换一条资源")
             }
 
             fun fetchLevel(dirFid: String): List<PanShareFile> {
@@ -934,7 +1086,6 @@ object NetdiskPanRepository {
                 val seenFids = HashSet<String>()
                 var page = 1
                 var total = Int.MAX_VALUE
-                // Paginate up to 10 pages (1,000 files) so 200+ episode dramas/anime are never truncated at 100
                 while (page <= 10 && list.size < total) {
                     val detUrl = "$host/1/clouddrive/share/sharepage/detail?pr=$pr&fr=$fr" +
                         "&pwd_id=$pwdId&stoken=${URLEncoder.encode(stoken, "UTF-8")}" +
@@ -984,7 +1135,6 @@ object NetdiskPanRepository {
             }
 
             var files = fetchLevel(pdirFid)
-            // 如果根目录只有单个套娃文件夹且没有视频，最多自动穿透 4 层直达可播视频，省去反复点遥控器
             if (autoDescend && pdirFid == "0") {
                 var depth = 0
                 while (depth < 4 && files.none { it.isVideo } && files.count { it.isDir } == 1) {
@@ -997,18 +1147,14 @@ object NetdiskPanRepository {
                 }
             }
 
-            val browseResp = PanShareBrowseResponse(
+            PanShareBrowseResponse(
                 shareTitle = shareTitle,
                 pwdId = pwdId,
                 stoken = stoken,
                 files = files
             )
-            if (files.isNotEmpty()) {
-                shareDirCache[dirCacheKey] = ShareDirCacheEntry(browseResp, System.currentTimeMillis() + 2 * 60 * 1000L)
-            }
-            browseResp
         } catch (e: Exception) {
-            Log.w(TAG, "browseShare failed: ${e.message}")
+            Log.w(TAG, "browseQuarkOrUcShare failed: ${e.message}")
             PanShareBrowseResponse(errorMessage = "读取分享目录失败：${e.message}")
         }
     }
@@ -1122,18 +1268,49 @@ object NetdiskPanRepository {
             val cookie = getCookie(context, provider)
             if (cookie.isBlank()) {
                 return@withContext PanResolveResult(
-                    errorMessage = "未设置 ${provider.label} Cookie：请点「网盘 -> 账号配置」用手机扫码粘贴一次即可秒播真 4K"
+                    errorMessage = "未设置 ${provider.label} ${provider.credentialName}：请点「网盘 -> 账号配置」用手机扫码粘贴一次即可秒播真 4K"
                 )
             }
-            if (pwdId.isBlank() || stoken.isBlank() || fid.isBlank()) {
+            if (pwdId.isBlank() || fid.isBlank()) {
                 return@withContext PanResolveResult(errorMessage = "网盘视频参数不完整")
+            }
+
+            val preferTranscode = getPreferTranscode(context)
+
+            // 分发至五大网盘各自原画/转码解析引擎
+            when (provider) {
+                NetdiskProvider.ALIYUN -> {
+                    val res = resolveAliyunStream(context, cookie, pwdId, stoken, fid, targetFileName, targetSize, subFid, subName, subSize, preferTranscode)
+                    if (!res.playableRawUrl.isNullOrBlank()) {
+                        resolveCache[rawRef] = ResolvedCacheEntry(res, System.currentTimeMillis() + 15 * 60 * 1000L)
+                    }
+                    return@withContext res
+                }
+                NetdiskProvider.PAN115 -> {
+                    val res = resolve115Stream(cookie, pwdId, stoken, fid, targetFileName, targetSize, preferTranscode)
+                    if (!res.playableRawUrl.isNullOrBlank()) {
+                        resolveCache[rawRef] = ResolvedCacheEntry(res, System.currentTimeMillis() + 15 * 60 * 1000L)
+                    }
+                    return@withContext res
+                }
+                NetdiskProvider.PAN123 -> {
+                    val res = resolve123Stream(cookie, pwdId, fid, fidToken, targetSize, subFid, subTok, subSize)
+                    if (!res.playableRawUrl.isNullOrBlank()) {
+                        resolveCache[rawRef] = ResolvedCacheEntry(res, System.currentTimeMillis() + 15 * 60 * 1000L)
+                    }
+                    return@withContext res
+                }
+                NetdiskProvider.QUARK, NetdiskProvider.UC -> Unit
+            }
+
+            if (stoken.isBlank()) {
+                return@withContext PanResolveResult(errorMessage = "网盘分享令牌缺失")
             }
 
             val (host, pr, fr) = driveApiHost(provider)
             val pcUa = if (provider == NetdiskProvider.QUARK) QUARK_PC_UA else UC_PC_UA
             val referer = if (provider == NetdiskProvider.QUARK) "https://pan.quark.cn/" else "https://drive.uc.cn/"
             val safeCookie = cookie.replace("|", "%7C")
-            val preferTranscode = getPreferTranscode(context)
 
             try {
                 // Step A: 获取或创建「PrismCine临时」目录
@@ -1502,5 +1679,888 @@ object NetdiskPanRepository {
                 bestUrl?.let { "$it|Referer=$referer|User-Agent=$pcUa|Cookie=$safeCookie" }
             }
         }.getOrNull()
+    }
+
+    // ==================== 阿里云盘（Alipan）引擎：免登录逛目录 + Refresh Token 秒播真 4K / 免转存流 ====================
+
+    private fun refreshAliyunSession(
+        context: Context?,
+        refreshToken: String,
+        forceRefresh: Boolean = false
+    ): AliyunAuthSession? {
+        val clean = refreshToken.trim()
+        if (clean.isBlank()) return null
+        val key = clean.hashCode()
+        val now = System.currentTimeMillis()
+        if (!forceRefresh) {
+            aliyunAuthCache[key]?.let { if (it.expiresAtMs > now) return it }
+        }
+        val endpoints = listOf(
+            "https://auth.alipan.com/v2/account/token",
+            "https://api.aliyundrive.com/token/refresh"
+        )
+        val payload = JSONObject().apply {
+            put("grant_type", "refresh_token")
+            put("refresh_token", clean)
+        }.toString()
+        for (ep in endpoints) {
+            val res = runCatching {
+                val req = Request.Builder()
+                    .url(ep)
+                    .post(payload.toRequestBody(JSON_MT))
+                    .header("User-Agent", BROWSER_UA)
+                    .header("Referer", "https://www.alipan.com/")
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val j = JSONObject(resp.body?.string().orEmpty())
+                    val at = j.optString("access_token").trim()
+                    if (at.isBlank()) return@use null
+                    val driveId = j.optString("resource_drive_id").trim()
+                        .ifBlank { j.optString("default_drive_id").trim() }
+                    val nick = j.optString("nick_name").trim().ifBlank { j.optString("user_name").trim() }
+                    val expSec = j.optLong("expires_in", 7200L).coerceAtLeast(300L)
+                    val newRt = j.optString("refresh_token").trim()
+                    if (context != null && newRt.isNotBlank() && newRt != clean) {
+                        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                            .edit().putString(KEY_ALIYUN_TOKEN, newRt).apply()
+                    }
+                    AliyunAuthSession(at, driveId, nick, now + (expSec - 120L) * 1000L)
+                }
+            }.getOrNull()
+            if (res != null) {
+                aliyunAuthCache[key] = res
+                return res
+            }
+        }
+        return null
+    }
+
+    private fun fetchAliyunShareToken(shareId: String, passcode: String): String {
+        val body = JSONObject().apply {
+            put("share_id", shareId)
+            put("share_pwd", passcode.trim())
+        }.toString()
+        val req = Request.Builder()
+            .url("https://api.alipan.com/adrive/v3/share_link/get_share_token")
+            .post(body.toRequestBody(JSON_MT))
+            .header("User-Agent", BROWSER_UA)
+            .header("Referer", "https://www.alipan.com/")
+            .build()
+        return runCatching {
+            fastBrowseClient.newCall(req).execute().use { resp ->
+                JSONObject(resp.body?.string().orEmpty()).optString("share_token").trim()
+            }
+        }.getOrDefault("")
+    }
+
+    private fun browseAliyunShare(
+        shareId: String,
+        passcode: String,
+        pdirFid: String,
+        existingStoken: String,
+        autoDescend: Boolean
+    ): PanShareBrowseResponse {
+        return try {
+            val stoken = existingStoken.ifBlank { fetchAliyunShareToken(shareId, passcode) }
+            if (stoken.isBlank()) {
+                return PanShareBrowseResponse(errorMessage = "阿里云盘分享已失效或需要提取码")
+            }
+
+            fun fetchLevel(dirId: String): List<PanShareFile> {
+                val parentId = if (dirId == "0" || dirId.isBlank()) "root" else dirId
+                val list = mutableListOf<PanShareFile>()
+                val seen = HashSet<String>()
+                var marker = ""
+                var page = 0
+                while (page < 6) {
+                    val body = JSONObject().apply {
+                        put("share_id", shareId)
+                        put("parent_file_id", parentId)
+                        put("limit", 100)
+                        put("order_by", "name")
+                        put("order_direction", "ASC")
+                        if (marker.isNotBlank()) put("marker", marker)
+                    }.toString()
+                    val req = Request.Builder()
+                        .url("https://api.alipan.com/adrive/v3/file/list_by_share")
+                        .post(body.toRequestBody(JSON_MT))
+                        .header("User-Agent", BROWSER_UA)
+                        .header("Referer", "https://www.alipan.com/")
+                        .header("x-share-token", stoken)
+                        .build()
+                    var nextMarker = ""
+                    fastBrowseClient.newCall(req).execute().use { resp ->
+                        val j = JSONObject(resp.body?.string().orEmpty())
+                        nextMarker = j.optString("next_marker").trim()
+                        val arr = j.optJSONArray("items") ?: JSONArray()
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            val fid = o.optString("file_id").trim()
+                            val name = o.optString("name").trim()
+                            if (fid.isBlank() || name.isBlank() || !seen.add(fid)) continue
+                            list.add(
+                                PanShareFile(
+                                    fid = fid,
+                                    fileName = name,
+                                    isDir = o.optString("type") == "folder",
+                                    sizeBytes = o.optLong("size", 0L),
+                                    shareFidToken = passcode,
+                                    pwdId = shareId,
+                                    stoken = stoken,
+                                    provider = NetdiskProvider.ALIYUN
+                                )
+                            )
+                        }
+                    }
+                    if (nextMarker.isBlank()) break
+                    marker = nextMarker
+                    page++
+                }
+                return list.sortedWith(
+                    compareBy<PanShareFile> { !it.isDir }
+                        .thenComparator { a, b -> naturalCompare(a.fileName, b.fileName) }
+                )
+            }
+
+            var shareTitle = ""
+            var files = fetchLevel(pdirFid)
+            if (autoDescend && (pdirFid == "0" || pdirFid == "root")) {
+                var depth = 0
+                while (depth < 4 && files.none { it.isVideo } && files.count { it.isDir } == 1) {
+                    val onlyDir = files.first { it.isDir }
+                    val child = fetchLevel(onlyDir.fid)
+                    if (child.isEmpty()) break
+                    if (shareTitle.isBlank()) shareTitle = onlyDir.fileName
+                    files = child
+                    depth++
+                }
+            }
+            PanShareBrowseResponse(shareTitle = shareTitle, pwdId = shareId, stoken = stoken, files = files)
+        } catch (e: Exception) {
+            Log.w(TAG, "browseAliyunShare failed: ${e.message}")
+            PanShareBrowseResponse(errorMessage = "读取阿里云盘分享失败：${e.message}")
+        }
+    }
+
+    private suspend fun ensureAliyunTempFolder(session: AliyunAuthSession): String? {
+        val cacheKey = "aliyun_${session.driveId}"
+        tempFolderCache[cacheKey]?.let { return it }
+        return tempFolderMutex.withLock {
+            tempFolderCache[cacheKey]?.let { return@withLock it }
+            val listBody = JSONObject().apply {
+                put("drive_id", session.driveId)
+                put("parent_file_id", "root")
+                put("limit", 100)
+                put("type", "folder")
+            }.toString()
+            val listReq = Request.Builder()
+                .url("https://api.alipan.com/adrive/v3/file/list")
+                .post(listBody.toRequestBody(JSON_MT))
+                .header("Authorization", "Bearer ${session.accessToken}")
+                .header("User-Agent", BROWSER_UA)
+                .build()
+            runCatching {
+                httpClient.newCall(listReq).execute().use { resp ->
+                    val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("items") ?: JSONArray()
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        if (o.optString("type") == "folder" && o.optString("name") == TEMP_DIR_NAME) {
+                            val id = o.optString("file_id").trim()
+                            if (id.isNotBlank()) {
+                                tempFolderCache[cacheKey] = id
+                                return@withLock id
+                            }
+                        }
+                    }
+                }
+            }
+            val createBody = JSONObject().apply {
+                put("drive_id", session.driveId)
+                put("parent_file_id", "root")
+                put("name", TEMP_DIR_NAME)
+                put("type", "folder")
+                put("check_name_mode", "refuse")
+            }.toString()
+            val createReq = Request.Builder()
+                .url("https://api.alipan.com/adrive/v2/file/createWithFolders")
+                .post(createBody.toRequestBody(JSON_MT))
+                .header("Authorization", "Bearer ${session.accessToken}")
+                .header("User-Agent", BROWSER_UA)
+                .build()
+            runCatching {
+                httpClient.newCall(createReq).execute().use { resp ->
+                    val id = JSONObject(resp.body?.string().orEmpty()).optString("file_id").trim()
+                    if (id.isNotBlank()) {
+                        tempFolderCache[cacheKey] = id
+                        return@withLock id
+                    }
+                }
+            }
+            null
+        }
+    }
+
+    private fun fetchAliyunPreviewPlayUrl(
+        accessToken: String,
+        shareToken: String,
+        shareId: String,
+        fileId: String
+    ): String? {
+        val body = JSONObject().apply {
+            put("share_id", shareId)
+            put("category", "live_transcoding")
+            put("file_id", fileId)
+            put("template_id", "")
+        }.toString()
+        val req = Request.Builder()
+            .url("https://api.alipan.com/v2/file/get_share_link_video_preview_play_info")
+            .post(body.toRequestBody(JSON_MT))
+            .header("Authorization", "Bearer $accessToken")
+            .header("x-share-token", shareToken)
+            .header("User-Agent", BROWSER_UA)
+            .header("Referer", "https://www.alipan.com/")
+            .build()
+        return runCatching {
+            httpClient.newCall(req).execute().use { resp ->
+                val j = JSONObject(resp.body?.string().orEmpty())
+                val tasks = j.optJSONObject("video_preview_play_info")
+                    ?.optJSONArray("live_transcoding_task_list") ?: return@use null
+                val order = listOf("QHD", "FHD", "HD", "SD", "LD")
+                var bestUrl: String? = null
+                var bestRank = Int.MAX_VALUE
+                for (i in 0 until tasks.length()) {
+                    val t = tasks.optJSONObject(i) ?: continue
+                    val u = t.optString("url").trim()
+                    if (u.startsWith("http")) {
+                        val tid = t.optString("template_id").uppercase()
+                        val rank = order.indexOf(tid).takeIf { it >= 0 } ?: 99
+                        if (rank < bestRank) {
+                            bestRank = rank
+                            bestUrl = u
+                        }
+                    }
+                }
+                bestUrl?.let { "$it|Referer=https://www.alipan.com/|User-Agent=$BROWSER_UA" }
+            }
+        }.getOrNull()
+    }
+
+    private fun fetchAliyunDownloadUrl(accessToken: String, driveId: String, fileId: String): String? {
+        val body = JSONObject().apply {
+            put("drive_id", driveId)
+            put("file_id", fileId)
+            put("expire_sec", 14400)
+        }.toString()
+        val req = Request.Builder()
+            .url("https://api.alipan.com/v2/file/get_download_url")
+            .post(body.toRequestBody(JSON_MT))
+            .header("Authorization", "Bearer $accessToken")
+            .header("User-Agent", BROWSER_UA)
+            .header("Referer", "https://www.alipan.com/")
+            .build()
+        return runCatching {
+            httpClient.newCall(req).execute().use { resp ->
+                val u = JSONObject(resp.body?.string().orEmpty()).optString("url").trim()
+                u.takeIf { it.startsWith("http") }
+            }
+        }.getOrNull()
+    }
+
+    private suspend fun resolveAliyunStream(
+        context: Context,
+        refreshToken: String,
+        shareId: String,
+        rawStoken: String,
+        fileId: String,
+        fileName: String,
+        fileSize: Long,
+        subFid: String?,
+        subName: String?,
+        subSize: Long,
+        preferTranscode: Boolean
+    ): PanResolveResult {
+        val session = refreshAliyunSession(context, refreshToken)
+            ?: return PanResolveResult(errorMessage = "阿里云盘 Refresh Token 已失效，请重新配置")
+        val stoken = rawStoken.ifBlank { fetchAliyunShareToken(shareId, "") }
+        if (stoken.isBlank()) return PanResolveResult(errorMessage = "阿里云盘分享已失效")
+
+        // 转码秒播模式：零转存直接走云端高清/超清流
+        if (preferTranscode) {
+            fetchAliyunPreviewPlayUrl(session.accessToken, stoken, shareId, fileId)?.let {
+                return PanResolveResult(playableRawUrl = it)
+            }
+        }
+
+        // 真 4K 原画直连模式：自动转存至「PrismCine临时」（同名+大小复用，超限自动清理）
+        if (session.driveId.isNotBlank()) {
+            val tempDirId = ensureAliyunTempFolder(session)
+            if (!tempDirId.isNullOrBlank()) {
+                val existing = mutableListOf<TempFileEntry>()
+                runCatching {
+                    val lb = JSONObject().apply {
+                        put("drive_id", session.driveId)
+                        put("parent_file_id", tempDirId)
+                        put("limit", 50)
+                        put("order_by", "updated_at")
+                        put("order_direction", "DESC")
+                    }.toString()
+                    val lr = Request.Builder()
+                        .url("https://api.alipan.com/adrive/v3/file/list")
+                        .post(lb.toRequestBody(JSON_MT))
+                        .header("Authorization", "Bearer ${session.accessToken}")
+                        .header("User-Agent", BROWSER_UA)
+                        .build()
+                    httpClient.newCall(lr).execute().use { resp ->
+                        val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("items") ?: JSONArray()
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            val id = o.optString("file_id").trim()
+                            val n = o.optString("name").trim()
+                            if (id.isNotBlank() && n.isNotBlank()) {
+                                existing.add(TempFileEntry(id, n, o.optLong("size", 0L)))
+                            }
+                        }
+                    }
+                }
+                fun findCached(n: String?, sz: Long): String? =
+                    if (n.isNullOrBlank()) null
+                    else if (sz > 0L) existing.firstOrNull { it.name == n && it.sizeBytes == sz }?.fid
+                    else existing.firstOrNull { it.name == n }?.fid
+
+                var savedVidId = findCached(fileName, fileSize)
+                var savedSubId = findCached(subName, subSize)
+
+                if (savedVidId.isNullOrBlank()) {
+                    // Clean oldest half if temp dir exceeds MAX_TEMP_FILES
+                    if (existing.size >= MAX_TEMP_FILES) {
+                        existing.drop(MAX_TEMP_FILES / 2).forEach { old ->
+                            if (old.fid != savedSubId) {
+                                runCatching {
+                                    val db = JSONObject().apply {
+                                        put("drive_id", session.driveId)
+                                        put("file_id", old.fid)
+                                    }.toString()
+                                    val dr = Request.Builder()
+                                        .url("https://api.alipan.com/v2/recyclebin/trash")
+                                        .post(db.toRequestBody(JSON_MT))
+                                        .header("Authorization", "Bearer ${session.accessToken}")
+                                        .build()
+                                    httpClient.newCall(dr).execute().close()
+                                }
+                            }
+                        }
+                    }
+                    fun copyFromShare(srcFileId: String): String? {
+                        val cb = JSONObject().apply {
+                            put("share_id", shareId)
+                            put("file_id", srcFileId)
+                            put("to_drive_id", session.driveId)
+                            put("to_parent_file_id", tempDirId)
+                            put("auto_rename", true)
+                        }.toString()
+                        val cr = Request.Builder()
+                            .url("https://api.alipan.com/adrive/v2/file/copy")
+                            .post(cb.toRequestBody(JSON_MT))
+                            .header("Authorization", "Bearer ${session.accessToken}")
+                            .header("x-share-token", stoken)
+                            .header("User-Agent", BROWSER_UA)
+                            .build()
+                        return runCatching {
+                            httpClient.newCall(cr).execute().use { resp ->
+                                JSONObject(resp.body?.string().orEmpty()).optString("file_id").trim().takeIf { it.isNotBlank() }
+                            }
+                        }.getOrNull()
+                    }
+                    savedVidId = copyFromShare(fileId)
+                    if (!subFid.isNullOrBlank() && savedSubId.isNullOrBlank()) {
+                        savedSubId = copyFromShare(subFid)
+                    }
+                }
+
+                if (!savedVidId.isNullOrBlank()) {
+                    val rawUrl = fetchAliyunDownloadUrl(session.accessToken, session.driveId, savedVidId)
+                    if (!rawUrl.isNullOrBlank()) {
+                        val subUrl = savedSubId?.let { fetchAliyunDownloadUrl(session.accessToken, session.driveId, it) }
+                        return PanResolveResult(
+                            playableRawUrl = "$rawUrl|Referer=https://www.alipan.com/|User-Agent=$BROWSER_UA",
+                            subtitleUrl = subUrl
+                        )
+                    }
+                }
+            }
+        }
+
+        // 兜底零转存云端转码流
+        fetchAliyunPreviewPlayUrl(session.accessToken, stoken, shareId, fileId)?.let {
+            return PanResolveResult(playableRawUrl = it)
+        }
+        return PanResolveResult(errorMessage = "阿里云盘 4K 直链获取失败，请检查 Refresh Token 或网盘容量")
+    }
+
+    // ==================== 115 网盘引擎：免登录浏览分享 + Cookie 自动转存真 4K 原画/高码率流 ====================
+
+    private fun browse115Share(
+        context: Context,
+        shareCode: String,
+        passcode: String,
+        pdirCid: String,
+        autoDescend: Boolean
+    ): PanShareBrowseResponse {
+        val cookie = getCookie(context, NetdiskProvider.PAN115)
+        return try {
+            var shareTitle = ""
+            fun fetchLevel(cid: String): List<PanShareFile> {
+                val list = mutableListOf<PanShareFile>()
+                val seen = HashSet<String>()
+                var offset = 0
+                var count = Int.MAX_VALUE
+                var page = 0
+                while (page < 6 && list.size < count) {
+                    val url = "https://webapi.115.com/share/snap?share_code=${URLEncoder.encode(shareCode, "UTF-8")}" +
+                        "&receive_code=${URLEncoder.encode(passcode, "UTF-8")}&offset=$offset&limit=100&cid=$cid"
+                    val rb = Request.Builder()
+                        .url(url)
+                        .get()
+                        .header("User-Agent", BROWSER_UA)
+                        .header("Referer", "https://115.com/")
+                    if (cookie.isNotBlank()) rb.header("Cookie", cookie)
+                    var pageSize = 0
+                    fastBrowseClient.newCall(rb.build()).execute().use { resp ->
+                        val j = JSONObject(resp.body?.string().orEmpty())
+                        if (!j.optBoolean("state", false)) return@use
+                        val data = j.optJSONObject("data") ?: return@use
+                        if (shareTitle.isBlank()) {
+                            shareTitle = data.optJSONObject("shareinfo")?.optString("share_title").orEmpty().trim()
+                        }
+                        count = data.optInt("count", 0)
+                        val arr = data.optJSONArray("list") ?: JSONArray()
+                        pageSize = arr.length()
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            val fid = o.optString("fid").trim()
+                            val subCid = o.optString("cid").trim()
+                            val name = o.optString("n").trim()
+                            val isDir = fid.isBlank()
+                            val id = if (isDir) subCid else fid
+                            if (id.isBlank() || name.isBlank() || !seen.add(id)) continue
+                            list.add(
+                                PanShareFile(
+                                    fid = id,
+                                    fileName = name,
+                                    isDir = isDir,
+                                    sizeBytes = o.optLong("s", 0L),
+                                    shareFidToken = o.optString("pc").trim(),
+                                    pwdId = shareCode,
+                                    stoken = passcode,
+                                    provider = NetdiskProvider.PAN115
+                                )
+                            )
+                        }
+                    }
+                    if (pageSize < 100) break
+                    offset += pageSize
+                    page++
+                }
+                return list.sortedWith(
+                    compareBy<PanShareFile> { !it.isDir }
+                        .thenComparator { a, b -> naturalCompare(a.fileName, b.fileName) }
+                )
+            }
+
+            var files = fetchLevel(if (pdirCid.isBlank()) "0" else pdirCid)
+            if (autoDescend && (pdirCid == "0" || pdirCid.isBlank())) {
+                var depth = 0
+                while (depth < 4 && files.none { it.isVideo } && files.count { it.isDir } == 1) {
+                    val onlyDir = files.first { it.isDir }
+                    val child = fetchLevel(onlyDir.fid)
+                    if (child.isEmpty()) break
+                    if (shareTitle.isBlank()) shareTitle = onlyDir.fileName
+                    files = child
+                    depth++
+                }
+            }
+            if (files.isEmpty()) {
+                PanShareBrowseResponse(errorMessage = "115 分享已失效或需要提取码")
+            } else {
+                PanShareBrowseResponse(shareTitle = shareTitle, pwdId = shareCode, stoken = passcode, files = files)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "browse115Share failed: ${e.message}")
+            PanShareBrowseResponse(errorMessage = "读取 115 分享失败：${e.message}")
+        }
+    }
+
+    private suspend fun ensure115TempFolder(cookie: String): String? {
+        val cacheKey = "115_${cookie.hashCode()}"
+        tempFolderCache[cacheKey]?.let { return it }
+        return tempFolderMutex.withLock {
+            tempFolderCache[cacheKey]?.let { return@withLock it }
+            val listReq = Request.Builder()
+                .url("https://webapi.115.com/files?aid=1&cid=0&o=user_ptime&asc=0&offset=0&show_dir=1&limit=100&format=json")
+                .get()
+                .header("User-Agent", BROWSER_UA)
+                .header("Referer", "https://115.com/")
+                .header("Cookie", cookie)
+                .build()
+            runCatching {
+                httpClient.newCall(listReq).execute().use { resp ->
+                    val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("data") ?: JSONArray()
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        if (o.optString("fid").isBlank() && o.optString("n") == TEMP_DIR_NAME) {
+                            val cid = o.optString("cid").trim()
+                            if (cid.isNotBlank()) {
+                                tempFolderCache[cacheKey] = cid
+                                return@withLock cid
+                            }
+                        }
+                    }
+                }
+            }
+            val form = FormBody.Builder()
+                .add("pid", "0")
+                .add("cname", TEMP_DIR_NAME)
+                .build()
+            val createReq = Request.Builder()
+                .url("https://webapi.115.com/files/add")
+                .post(form)
+                .header("User-Agent", BROWSER_UA)
+                .header("Referer", "https://115.com/")
+                .header("Cookie", cookie)
+                .build()
+            runCatching {
+                httpClient.newCall(createReq).execute().use { resp ->
+                    val cid = JSONObject(resp.body?.string().orEmpty()).optString("cid").trim()
+                    if (cid.isNotBlank()) {
+                        tempFolderCache[cacheKey] = cid
+                        return@withLock cid
+                    }
+                }
+            }
+            null
+        }
+    }
+
+    private fun list115TempFolder(cookie: String, tempCid: String): List<TempFileEntry> = runCatching {
+        val req = Request.Builder()
+            .url("https://webapi.115.com/files?aid=1&cid=$tempCid&o=user_ptime&asc=0&offset=0&show_dir=0&limit=50&format=json")
+            .get()
+            .header("User-Agent", BROWSER_UA)
+            .header("Referer", "https://115.com/")
+            .header("Cookie", cookie)
+            .build()
+        val out = mutableListOf<TempFileEntry>()
+        httpClient.newCall(req).execute().use { resp ->
+            val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("data") ?: JSONArray()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val fid = o.optString("fid").trim()
+                val name = o.optString("n").trim()
+                val pc = o.optString("pc").trim()
+                if (fid.isNotBlank() && name.isNotBlank()) {
+                    out.add(TempFileEntry(fid = fid, name = name, sizeBytes = o.optLong("s", 0L), pickCode = pc))
+                }
+            }
+        }
+        out
+    }.getOrDefault(emptyList())
+
+    private suspend fun resolve115Stream(
+        cookie: String,
+        shareCode: String,
+        passcode: String,
+        fileId: String,
+        fileName: String,
+        fileSize: Long,
+        preferTranscode: Boolean
+    ): PanResolveResult {
+        val tempCid = ensure115TempFolder(cookie)
+            ?: return PanResolveResult(errorMessage = "115 登录态失效或无法创建临时目录，请重新粘贴 115 Cookie")
+
+        var existing = list115TempFolder(cookie, tempCid)
+        fun findEntry(): TempFileEntry? =
+            if (fileSize > 0L) existing.firstOrNull { it.name == fileName && it.sizeBytes == fileSize }
+            else existing.firstOrNull { it.name == fileName }
+
+        var entry = findEntry()
+        if (entry == null) {
+            // Prune oldest half if temp dir exceeds MAX_TEMP_FILES
+            if (existing.size >= MAX_TEMP_FILES) {
+                val toDel = existing.drop(MAX_TEMP_FILES / 2)
+                runCatching {
+                    val fb = FormBody.Builder().add("pid", tempCid)
+                    toDel.forEachIndexed { idx, it -> fb.add("fid[$idx]", it.fid) }
+                    val dr = Request.Builder()
+                        .url("https://webapi.115.com/rb/delete")
+                        .post(fb.build())
+                        .header("User-Agent", BROWSER_UA)
+                        .header("Referer", "https://115.com/")
+                        .header("Cookie", cookie)
+                        .build()
+                    httpClient.newCall(dr).execute().close()
+                }
+            }
+            val recvForm = FormBody.Builder()
+                .add("share_code", shareCode)
+                .add("receive_code", passcode)
+                .add("file_id", fileId)
+                .add("cid", tempCid)
+                .build()
+            val recvReq = Request.Builder()
+                .url("https://webapi.115.com/share/receive")
+                .post(recvForm)
+                .header("User-Agent", BROWSER_UA)
+                .header("Referer", "https://115.com/")
+                .header("Cookie", cookie)
+                .build()
+            val savedOk = runCatching {
+                httpClient.newCall(recvReq).execute().use { resp ->
+                    JSONObject(resp.body?.string().orEmpty()).optBoolean("state", false)
+                }
+            }.getOrDefault(false)
+            if (!savedOk) {
+                return PanResolveResult(errorMessage = "115 自动转存失败（分享失效、需要提取码或 Cookie 过期）")
+            }
+            delay(350L)
+            existing = list115TempFolder(cookie, tempCid)
+            entry = findEntry() ?: existing.firstOrNull()
+        }
+
+        val pc = entry?.pickCode.orEmpty()
+        if (pc.isBlank()) return PanResolveResult(errorMessage = "115 转存后未获取到文件 pick_code")
+        val safeCookie = cookie.replace("|", "%7C")
+
+        fun fetch115Direct(): String? = runCatching {
+            val req = Request.Builder()
+                .url("https://webapi.115.com/files/download?pickcode=$pc")
+                .get()
+                .header("User-Agent", BROWSER_UA)
+                .header("Referer", "https://115.com/")
+                .header("Cookie", cookie)
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val u = JSONObject(resp.body?.string().orEmpty()).optString("file_url").trim()
+                u.takeIf { it.startsWith("http") }
+            }
+        }.getOrNull()
+
+        fun fetch115VideoM3u8(): String? = runCatching {
+            val req = Request.Builder()
+                .url("https://webapi.115.com/files/video?pickcode=$pc&share_id=0&local=1")
+                .get()
+                .header("User-Agent", BROWSER_UA)
+                .header("Referer", "https://115.com/")
+                .header("Cookie", cookie)
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val j = JSONObject(resp.body?.string().orEmpty())
+                val u = j.optString("video_url").trim()
+                u.takeIf { it.startsWith("http") }
+            }
+        }.getOrNull()
+
+        val chosen = if (preferTranscode) {
+            fetch115VideoM3u8() ?: fetch115Direct()
+        } else {
+            fetch115Direct() ?: fetch115VideoM3u8()
+        }
+        return if (!chosen.isNullOrBlank()) {
+            PanResolveResult(playableRawUrl = "$chosen|Referer=https://115.com/|User-Agent=$BROWSER_UA|Cookie=$safeCookie")
+        } else {
+            PanResolveResult(errorMessage = "获取 115 播放直链失败，请检查 115 账号登录态或 VIP 权限")
+        }
+    }
+
+    // ==================== 123 云盘引擎：不限速免登录逛目录 + 账号:密码/Token 零转存直链 4K ====================
+
+    private fun ensure123BearerToken(credential: String, forceRefresh: Boolean = false): String? {
+        val clean = credential.trim()
+        if (clean.isBlank()) return null
+        val rawNoPrefix = clean.removePrefix("Bearer ").removePrefix("bearer ").trim()
+        // If user entered "phone:password", sign in to obtain JWT token
+        if (!rawNoPrefix.contains(":")) return rawNoPrefix
+
+        val key = rawNoPrefix.hashCode()
+        val now = System.currentTimeMillis()
+        if (!forceRefresh) {
+            pan123AuthCache[key]?.let { if (it.expiresAtMs > now) return it.bearerToken }
+        }
+        val passport = rawNoPrefix.substringBefore(':').trim()
+        val password = rawNoPrefix.substringAfter(':')
+        val body = JSONObject().apply {
+            put("passport", passport)
+            put("password", password)
+            put("remember", true)
+        }.toString()
+        val req = Request.Builder()
+            .url("https://login.123pan.com/api/user/sign_in")
+            .post(body.toRequestBody(JSON_MT))
+            .header("User-Agent", BROWSER_UA)
+            .header("Referer", "https://www.123pan.com/")
+            .header("platform", "android")
+            .build()
+        return runCatching {
+            httpClient.newCall(req).execute().use { resp ->
+                val j = JSONObject(resp.body?.string().orEmpty())
+                val tk = j.optJSONObject("data")?.optString("token").orEmpty().trim()
+                if (tk.isNotBlank()) {
+                    pan123AuthCache[key] = Pan123AuthSession(tk, now + 12 * 3600 * 1000L)
+                    tk
+                } else null
+            }
+        }.getOrNull()
+    }
+
+    private fun browse123Share(
+        shareKey: String,
+        passcode: String,
+        pdirId: String,
+        autoDescend: Boolean
+    ): PanShareBrowseResponse {
+        return try {
+            var shareTitle = ""
+            fun fetchLevel(parentId: String): List<PanShareFile> {
+                val pid = parentId.ifBlank { "0" }
+                val list = mutableListOf<PanShareFile>()
+                val seen = HashSet<String>()
+                var page = 1
+                while (page <= 6) {
+                    val url = "https://www.123pan.com/b/api/share/get?limit=100&next=1&orderBy=file_name&orderDirection=asc" +
+                        "&shareKey=${URLEncoder.encode(shareKey, "UTF-8")}" +
+                        "&SharePwd=${URLEncoder.encode(passcode, "UTF-8")}" +
+                        "&ParentFileId=$pid&Page=$page"
+                    val req = Request.Builder()
+                        .url(url)
+                        .get()
+                        .header("User-Agent", BROWSER_UA)
+                        .header("Referer", "https://www.123pan.com/")
+                        .header("platform", "android")
+                        .build()
+                    var pageSize = 0
+                    fastBrowseClient.newCall(req).execute().use { resp ->
+                        val j = JSONObject(resp.body?.string().orEmpty())
+                        if (j.optInt("code", -1) != 0) return@use
+                        val arr = j.optJSONObject("data")?.optJSONArray("InfoList") ?: JSONArray()
+                        pageSize = arr.length()
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            val fid = o.optLong("FileId", 0L).takeIf { it > 0L }?.toString().orEmpty()
+                            val name = o.optString("FileName").trim()
+                            if (fid.isBlank() || name.isBlank() || !seen.add(fid)) continue
+                            val isDir = o.optInt("Type", 0) == 1
+                            val s3Flag = o.optString("S3KeyFlag").trim()
+                            val etag = o.optString("Etag").trim()
+                            // Pack S3KeyFlag + Etag into shareFidToken for zero-save direct 4K download
+                            val metaToken = "$s3Flag::$etag"
+                            list.add(
+                                PanShareFile(
+                                    fid = fid,
+                                    fileName = name,
+                                    isDir = isDir,
+                                    sizeBytes = o.optLong("Size", 0L),
+                                    shareFidToken = metaToken,
+                                    pwdId = shareKey,
+                                    stoken = passcode,
+                                    provider = NetdiskProvider.PAN123
+                                )
+                            )
+                        }
+                    }
+                    if (pageSize < 100) break
+                    page++
+                }
+                return list.sortedWith(
+                    compareBy<PanShareFile> { !it.isDir }
+                        .thenComparator { a, b -> naturalCompare(a.fileName, b.fileName) }
+                )
+            }
+
+            var files = fetchLevel(pdirId)
+            if (autoDescend && (pdirId == "0" || pdirId.isBlank())) {
+                var depth = 0
+                while (depth < 4 && files.none { it.isVideo } && files.count { it.isDir } == 1) {
+                    val onlyDir = files.first { it.isDir }
+                    val child = fetchLevel(onlyDir.fid)
+                    if (child.isEmpty()) break
+                    if (shareTitle.isBlank()) shareTitle = onlyDir.fileName
+                    files = child
+                    depth++
+                }
+            }
+            if (files.isEmpty()) {
+                PanShareBrowseResponse(errorMessage = "123 云盘分享已失效或需要提取码")
+            } else {
+                PanShareBrowseResponse(shareTitle = shareTitle, pwdId = shareKey, stoken = passcode, files = files)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "browse123Share failed: ${e.message}")
+            PanShareBrowseResponse(errorMessage = "读取 123 云盘分享失败：${e.message}")
+        }
+    }
+
+    private fun fetch123DirectUrl(
+        bearerToken: String,
+        shareKey: String,
+        fileIdStr: String,
+        metaToken: String,
+        sizeBytes: Long
+    ): String? {
+        val fidLong = fileIdStr.toLongOrNull() ?: return null
+        val s3Flag = metaToken.substringBefore("::")
+        val etag = metaToken.substringAfter("::", "")
+        val body = JSONObject().apply {
+            put("ShareKey", shareKey)
+            put("FileID", fidLong)
+            put("S3keyFlag", s3Flag)
+            put("Size", sizeBytes)
+            put("Etag", etag)
+        }.toString()
+        val rb = Request.Builder()
+            .url("https://www.123pan.com/b/api/share/download/info")
+            .post(body.toRequestBody(JSON_MT))
+            .header("User-Agent", BROWSER_UA)
+            .header("Referer", "https://www.123pan.com/")
+            .header("platform", "android")
+        if (bearerToken.isNotBlank()) rb.header("Authorization", "Bearer $bearerToken")
+        return runCatching {
+            httpClient.newCall(rb.build()).execute().use { resp ->
+                val j = JSONObject(resp.body?.string().orEmpty())
+                val rawUrl = j.optJSONObject("data")?.optString("DownloadURL").orEmpty().trim()
+                if (!rawUrl.startsWith("http")) return@use null
+                // Decode base64 "params=" redirect URL if 123 returns a jump wrapper
+                if (rawUrl.contains("params=")) {
+                    val b64 = rawUrl.substringAfter("params=").substringBefore('&')
+                    val decoded = runCatching {
+                        String(Base64.decode(URLDecoder.decode(b64, "UTF-8"), Base64.DEFAULT), Charsets.UTF_8).trim()
+                    }.getOrDefault("")
+                    if (decoded.startsWith("http")) return@use decoded
+                }
+                rawUrl
+            }
+        }.getOrNull()
+    }
+
+    private fun resolve123Stream(
+        credential: String,
+        shareKey: String,
+        fileId: String,
+        metaToken: String,
+        fileSize: Long,
+        subFid: String?,
+        subMetaToken: String?,
+        subSize: Long
+    ): PanResolveResult {
+        val token = ensure123BearerToken(credential)
+            ?: return PanResolveResult(errorMessage = "123 云盘登录凭证无效，请填「手机号:密码」或有效 Bearer Token")
+        val vidUrl = fetch123DirectUrl(token, shareKey, fileId, metaToken, fileSize)
+            ?: return PanResolveResult(errorMessage = "获取 123 云盘直链失败，请检查账号或换一条分享")
+        val subUrl = if (!subFid.isNullOrBlank() && !subMetaToken.isNullOrBlank()) {
+            fetch123DirectUrl(token, shareKey, subFid, subMetaToken, subSize)
+        } else null
+        return PanResolveResult(
+            playableRawUrl = "$vidUrl|Referer=https://www.123pan.com/|User-Agent=$BROWSER_UA",
+            subtitleUrl = subUrl
+        )
     }
 }

@@ -45,6 +45,7 @@ import com.cinedeck.app.bridge.CineDeckRepository
 import com.cinedeck.app.bridge.IptvChannel
 import com.cinedeck.app.bridge.IptvRepository
 import com.cinedeck.app.bridge.NetdiskPanRepository
+import com.cinedeck.app.bridge.NetdiskProvider
 import com.cinedeck.app.bridge.UiCategory
 import com.cinedeck.app.bridge.UiEpisode
 import com.cinedeck.app.bridge.UiMovie
@@ -1253,6 +1254,7 @@ private fun MobileDetailScreen(
     }
     var showPanCookieDialog by remember(movie.id) { mutableStateOf(false) }
     var panCookieNotice by remember(movie.id) { mutableStateOf<String?>(null) }
+    var panCookieProvider by remember(movie.id) { mutableStateOf(NetdiskProvider.QUARK) }
     var pendingPanPlay by remember(movie.id) { mutableStateOf<(() -> Unit)?>(null) }
 
     // 进详情页 700ms 后后台静默预搜真 4K 网盘线：点击按钮 0ms 瞬切
@@ -1285,7 +1287,8 @@ private fun MobileDetailScreen(
         val missingProv = NetdiskPanRepository.requiredMissingCookieProvider(detailContext, epUrl)
         if (missingProv != null) {
             pendingPanPlay = { onPlay(movie.copy(preloadedLines = ordered), epIdx) }
-            panCookieNotice = "播放 ${missingProv.label} 真 4K 原画前，请先填写你的 ${missingProv.label} Cookie（保存后自动起播）"
+            panCookieProvider = missingProv
+            panCookieNotice = "播放 ${missingProv.label} 真 4K 原画前，请先填写 ${missingProv.label} ${missingProv.credentialName}（保存后自动起播）"
             showPanCookieDialog = true
         } else {
             onPlay(movie.copy(preloadedLines = ordered), epIdx)
@@ -1561,6 +1564,7 @@ private fun MobileDetailScreen(
             isTv = false,
             lanRemoteUrl = "",
             notice = panCookieNotice,
+            initialProvider = panCookieProvider,
             onDismiss = {
                 showPanCookieDialog = false
                 pendingPanPlay = null

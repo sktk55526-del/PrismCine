@@ -58,7 +58,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private enum class CloudHubMode(val label: String) {
-    PAN_4K("全网盘搜 4K · 夸克/UC"),
+    PAN_4K("全网盘搜 4K · 五大网盘"),
     ALIST_WEBDAV("Alist / WebDAV 挂载")
 }
 

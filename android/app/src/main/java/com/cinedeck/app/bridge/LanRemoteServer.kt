@@ -135,11 +135,11 @@ object LanRemoteServer {
                         val prov = form["provider"].orEmpty().ifBlank { "quark" }
                         val cookie = form["cookie"].orEmpty().trim()
                         if (cookie.isEmpty()) {
-                            writeHttp(s, "text/plain; charset=utf-8", "请先粘贴夸克或 UC 的 Cookie")
+                            writeHttp(s, "text/plain; charset=utf-8", "请先粘贴网盘 Cookie / Token")
                         } else {
                             _commands.tryEmit(RemoteCommand.PushNetdiskCookie(prov, cookie))
-                            val label = if (prov.equals("uc", true)) "UC 网盘" else "夸克网盘"
-                            writeHttp(s, "text/plain; charset=utf-8", "已推送 $label Cookie 到电视，可直接秒播真 4K！")
+                            val label = NetdiskProvider.fromId(prov).label
+                            writeHttp(s, "text/plain; charset=utf-8", "已推送 $label 凭证到电视，可直接秒播真 4K！")
                         }
                     }
                     path.startsWith("/api/search") -> {
@@ -239,17 +239,20 @@ object LanRemoteServer {
             <div id="tip"></div>
           </div>
           <div class="card" id="pan">
-            <h2>推送夸克 / UC Cookie 到电视（盘搜真 4K 秒播）</h2>
+            <h2>推送五大网盘凭证到电视（真 4K 原画秒播）</h2>
             <div class="row">
-              <select id="panProv">
-                <option value="quark">夸克网盘 (pan.quark.cn)</option>
-                <option value="uc">UC 网盘 (drive.uc.cn)</option>
+              <select id="panProv" onchange="updatePanPlaceholder()">
+                <option value="quark">夸克网盘 (pan.quark.cn · Cookie)</option>
+                <option value="uc">UC 网盘 (drive.uc.cn · Cookie)</option>
+                <option value="aliyun">阿里云盘 (alipan.com · 32位 Refresh Token)</option>
+                <option value="115">115 网盘 (115.com · Cookie)</option>
+                <option value="123">123 云盘 (123pan.com · 手机号:密码 或 Token)</option>
               </select>
             </div>
             <div class="row">
-              <input id="panCookie" placeholder="粘贴完整 Cookie（如 __pus=...; __puus=...）" />
+              <input id="panCookie" placeholder="粘贴夸克完整 Cookie（如 __pus=...; __puus=...）" />
             </div>
-            <button class="primary" style="width:100%" onclick="pushPanCookie()">一键推送 Cookie 到电视</button>
+            <button class="primary" style="width:100%" onclick="pushPanCookie()">一键推送凭证到电视</button>
           </div>
           <div class="card" id="cloud">
             <h2>推送 4K 网盘到电视（Alist / OpenList / WebDAV）</h2>
@@ -313,9 +316,21 @@ object LanRemoteServer {
               if(!v) return;
               fetch('/api/search?q='+encodeURIComponent(v)).then(r=>r.text()).then(t=>tip.textContent=t);
             }
+            function updatePanPlaceholder(){
+              const p = document.getElementById('panProv').value;
+              const inp = document.getElementById('panCookie');
+              const map = {
+                quark: '粘贴夸克完整 Cookie（如 __pus=...; __puus=...）',
+                uc: '粘贴 UC 网盘完整 Cookie',
+                aliyun: '粘贴阿里云盘 32 位 Refresh Token',
+                '115': '粘贴 115 网盘 Cookie（含 UID=...; CID=...; SEID=...）',
+                '123': '填「手机号:密码」或直接粘贴 Bearer Token'
+              };
+              inp.placeholder = map[p] || '粘贴网盘凭证';
+            }
             function pushPanCookie(){
               const cookie = document.getElementById('panCookie').value.trim();
-              if(!cookie){ tip.textContent='请先粘贴夸克或 UC 的 Cookie'; return; }
+              if(!cookie){ tip.textContent='请先粘贴网盘 Cookie 或 Token'; return; }
               const prov = document.getElementById('panProv').value;
               fetch('/api/pan_cookie', {
                 method: 'POST',

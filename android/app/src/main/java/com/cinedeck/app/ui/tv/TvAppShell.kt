@@ -2476,6 +2476,7 @@ private fun TvDetailContent(
     }
     var showPanCookieDialog by remember(movie.id) { mutableStateOf(false) }
     var panCookieNotice by remember(movie.id) { mutableStateOf<String?>(null) }
+    var panCookieProvider by remember(movie.id) { mutableStateOf(NetdiskProvider.QUARK) }
     var pendingPanPlay by remember(movie.id) { mutableStateOf<(() -> Unit)?>(null) }
 
     // 进详情页 700ms 后后台静默预搜真 4K 网盘线：用户点按钮时直接 0ms 瞬出选集
@@ -2509,7 +2510,8 @@ private fun TvDetailContent(
         val missingProv = NetdiskPanRepository.requiredMissingCookieProvider(detailContext, epUrl)
         if (missingProv != null) {
             pendingPanPlay = { onPlay(epIdx, ordered) }
-            panCookieNotice = "播放 ${missingProv.label} 真 4K 原画前，请先配置你的 ${missingProv.label} Cookie（手机扫码 10 秒完成，配完自动起播）"
+            panCookieProvider = missingProv
+            panCookieNotice = "播放 ${missingProv.label} 真 4K 原画前，请先配置 ${missingProv.label} ${missingProv.credentialName}（手机扫码 10 秒完成，配完自动起播）"
             showPanCookieDialog = true
         } else {
             onPlay(epIdx, ordered)
@@ -3120,6 +3122,7 @@ private fun TvDetailContent(
             isTv = true,
             lanRemoteUrl = lanRemoteUrl,
             notice = panCookieNotice,
+            initialProvider = panCookieProvider,
             onDismiss = {
                 showPanCookieDialog = false
                 pendingPanPlay = null

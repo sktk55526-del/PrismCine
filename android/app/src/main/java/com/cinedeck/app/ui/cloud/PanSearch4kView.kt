@@ -220,10 +220,10 @@ fun PanSearch4kView(
     var isLoadingShare by remember { mutableStateOf(false) }
     var shareError by remember { mutableStateOf<String?>(null) }
 
-    var hasQuarkCookie by remember { mutableStateOf(NetdiskPanRepository.getCookie(context, NetdiskProvider.QUARK).isNotBlank()) }
-    var hasUcCookie by remember { mutableStateOf(NetdiskPanRepository.getCookie(context, NetdiskProvider.UC).isNotBlank()) }
+    var configuredCount by remember { mutableIntStateOf(NetdiskPanRepository.configuredProviders(context).size) }
     var showAccountDialog by remember { mutableStateOf(false) }
     var accountDialogNotice by remember { mutableStateOf<String?>(null) }
+    var accountDialogInitialProvider by remember { mutableStateOf(NetdiskProvider.QUARK) }
     var pendingPlayAfterCookie by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     var catalogJob by remember { mutableStateOf<Job?>(null) }
@@ -251,15 +251,14 @@ fun PanSearch4kView(
         }
     }
 
-    // 监听手机局域网推送来的 Cookie，立刻刷新状态
+    // 监听手机局域网推送来的网盘凭证，立刻刷新状态
     LaunchedEffect(Unit) {
         LanRemoteServer.commands.collect { cmd ->
             if (cmd is RemoteCommand.PushNetdiskCookie) {
                 val prov = NetdiskProvider.fromId(cmd.providerId)
                 NetdiskPanRepository.saveCookie(context, prov, cmd.cookie)
-                hasQuarkCookie = NetdiskPanRepository.getCookie(context, NetdiskProvider.QUARK).isNotBlank()
-                hasUcCookie = NetdiskPanRepository.getCookie(context, NetdiskProvider.UC).isNotBlank()
-                accountDialogNotice = "已收到手机推送的 ${prov.label} Cookie！"
+                configuredCount = NetdiskPanRepository.configuredProviders(context).size
+                accountDialogNotice = "已收到手机推送的 ${prov.label} ${prov.credentialName}！"
             }
         }
     }
@@ -382,17 +381,19 @@ fun PanSearch4kView(
                 activeMovie = item.copy(posterUrl = matchedPoster)
             }
 
-            // 按片名相关度 + 4K/杜比画质评分排序，让最准最清晰的线路排在最前面
+            // 按片名相关度 + 已登录网盘优先 + 4K/杜比画质评分排序，让已登录且最清晰的线路排最前
+            val loggedIn = NetdiskPanRepository.configuredProviders(context).toSet()
             val normTitle = item.title.lowercase().replace(Regex("""[\s:：·\-—_()（）《》\[\]【】]"""), "")
             val sortedShares = res.results.sortedByDescending { r ->
                 val nr = r.title.lowercase().replace(Regex("""[\s:：·\-—_()（）《》\[\]【】]"""), "")
                 val bonus = if (normTitle.length >= 2 && nr.contains(normTitle)) 100 else 0
+                val loginBonus = if (r.provider in loggedIn) 80 else 0
                 val quality = when {
                     r.qualityBadge.startsWith("4K") -> 50
                     r.qualityBadge == "2K" -> 20
                     else -> 0
                 }
-                bonus + quality + if (r.provider == NetdiskProvider.QUARK) 5 else 0
+                bonus + loginBonus + quality + if (r.provider == NetdiskProvider.QUARK) 5 else 0
             }
             searchResults = sortedShares
 
@@ -450,7 +451,8 @@ fun PanSearch4kView(
         val cookieNow = NetdiskPanRepository.getCookie(context, file.provider)
         if (cookieNow.isBlank()) {
             pendingPlayAfterCookie = doPlay
-            accountDialogNotice = "播放 ${file.provider.label} 真 4K 原画前，请先配置你的 ${file.provider.label} Cookie（手机扫码 10 秒完成，配完自动起播）"
+            accountDialogInitialProvider = file.provider
+            accountDialogNotice = "播放 ${file.provider.label} 真 4K 原画前，请先配置 ${file.provider.label} ${file.provider.credentialName}（手机扫码 10 秒完成，配完自动起播）"
             showAccountDialog = true
         } else {
             doPlay()
@@ -508,13 +510,13 @@ fun PanSearch4kView(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(if (isTv) 10.dp else 8.dp)
         ) {
-            // 1) 顶部搜索框 + Cookie 配置状态
+            // 1) 顶部搜索框 + 账号配置状态
             val searchField: @Composable (Modifier) -> Unit = { mod ->
                 if (isTv) {
                     TvSharedClickToEditTextField(
                         value = query,
                         onValueChange = { query = it },
-                        placeholder = "搜全网 4K 片名，或直接粘贴 pan.quark.cn / drive.uc.cn 链接…",
+                        placeholder = "搜全网 4K 片名，或粘贴夸克 / UC / 阿里 / 115 / 123 分享链接…",
                         imeAction = ImeAction.Search,
                         onImeSubmit = { submitSearchOrShareLink(query) },
                         modifier = mod
@@ -525,7 +527,7 @@ fun PanSearch4kView(
                         onValueChange = { query = it },
                         placeholder = {
                             Text(
-                                "搜全网 4K 片名，或粘贴夸克 / UC 分享链接…",
+                                "搜全网 4K 片名，或粘贴五大网盘分享链接…",
                                 color = CineDeckColors.TextMuted,
                                 fontSize = 12.5.sp
                             )
@@ -565,13 +567,14 @@ fun PanSearch4kView(
                         submitSearchOrShareLink(query)
                     }
                     PanActionBtn(
-                        label = if (hasQuarkCookie || hasUcCookie) "网盘已登录" else "配置 Cookie",
-                        highlighted = !(hasQuarkCookie || hasUcCookie),
-                        statusGreen = hasQuarkCookie || hasUcCookie,
+                        label = if (configuredCount > 0) "网盘已登录 ($configuredCount)" else "配置网盘账号",
+                        highlighted = configuredCount == 0,
+                        statusGreen = configuredCount > 0,
                         isTv = true
                     ) {
                         pendingPlayAfterCookie = null
                         accountDialogNotice = null
+                        accountDialogInitialProvider = NetdiskProvider.QUARK
                         showAccountDialog = true
                     }
                 }
@@ -605,13 +608,14 @@ fun PanSearch4kView(
                             submitSearchOrShareLink(query)
                         }
                         PanActionBtn(
-                            label = if (hasQuarkCookie || hasUcCookie) "网盘已登录" else "配置 Cookie",
-                            highlighted = !(hasQuarkCookie || hasUcCookie),
-                            statusGreen = hasQuarkCookie || hasUcCookie,
+                            label = if (configuredCount > 0) "网盘已登录 ($configuredCount)" else "配置网盘账号",
+                            highlighted = configuredCount == 0,
+                            statusGreen = configuredCount > 0,
                             isTv = false
                         ) {
                             pendingPlayAfterCookie = null
                             accountDialogNotice = null
+                            accountDialogInitialProvider = NetdiskProvider.QUARK
                             showAccountDialog = true
                         }
                     }
@@ -731,7 +735,7 @@ fun PanSearch4kView(
         PanVodDetailView(
             movie = openedMovie,
             isTv = isTv,
-            hasCookie = hasQuarkCookie || hasUcCookie,
+            hasCookie = configuredCount > 0,
             isSearchingLines = isSearchingLines,
             lineSearchError = lineSearchError,
             searchLatencyMs = searchLatencyMs,
@@ -767,6 +771,7 @@ fun PanSearch4kView(
             onOpenCookieConfig = {
                 pendingPlayAfterCookie = null
                 accountDialogNotice = null
+                accountDialogInitialProvider = currentShare?.provider ?: NetdiskProvider.QUARK
                 showAccountDialog = true
             },
             onPlayFile = { file -> playShareFileWithCookieGuard(file) }
@@ -778,13 +783,13 @@ fun PanSearch4kView(
             isTv = isTv,
             lanRemoteUrl = lanRemoteUrl,
             notice = accountDialogNotice,
+            initialProvider = accountDialogInitialProvider,
             onDismiss = {
                 showAccountDialog = false
                 pendingPlayAfterCookie = null
             },
             onSaved = {
-                hasQuarkCookie = NetdiskPanRepository.getCookie(context, NetdiskProvider.QUARK).isNotBlank()
-                hasUcCookie = NetdiskPanRepository.getCookie(context, NetdiskProvider.UC).isNotBlank()
+                configuredCount = NetdiskPanRepository.configuredProviders(context).size
                 showAccountDialog = false
                 val nextPlay = pendingPlayAfterCookie
                 pendingPlayAfterCookie = null
@@ -1164,7 +1169,8 @@ private fun PanVodDetailView(
                     ) {
                         itemsIndexed(shares) { idx, sh ->
                             val active = idx == activeShareIdx
-                            val provShort = if (sh.provider == NetdiskProvider.QUARK) "夸克" else "UC"
+                            val provShort = sh.provider.shortLabel
+                            val dotColor = providerDotColor(sh.provider)
                             val q = sh.qualityBadge.ifBlank { "原画" }
                             Row(
                                 modifier = Modifier
@@ -1180,7 +1186,7 @@ private fun PanVodDetailView(
                                     Modifier
                                         .size(6.dp)
                                         .clip(CircleShape)
-                                        .background(if (sh.provider == NetdiskProvider.QUARK) Color(0xFF60A5FA) else CineDeckColors.AccentAmber)
+                                        .background(dotColor)
                                 )
                                 Text(
                                     text = "$provShort·$q·线${idx + 1}",
@@ -1435,7 +1441,7 @@ private fun PanVodDetailView(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     itemsIndexed(shares) { idx, sh ->
                         val active = idx == activeShareIdx
-                        val provShort = if (sh.provider == NetdiskProvider.QUARK) "夸克" else "UC"
+                        val provShort = sh.provider.shortLabel
                         Box(
                             modifier = Modifier
                                 .darkroomChip(selected = active)
@@ -1667,11 +1673,20 @@ private fun PanActionBtn(
     }
 }
 
+private fun providerDotColor(provider: NetdiskProvider): Color = when (provider) {
+    NetdiskProvider.QUARK -> Color(0xFF60A5FA)
+    NetdiskProvider.UC -> CineDeckColors.AccentAmber
+    NetdiskProvider.ALIYUN -> Color(0xFFA78BFA)
+    NetdiskProvider.PAN115 -> Color(0xFF34D399)
+    NetdiskProvider.PAN123 -> Color(0xFF38BDF8)
+}
+
 @Composable
 fun PanAccountConfigDialog(
     isTv: Boolean,
     lanRemoteUrl: String,
     notice: String?,
+    initialProvider: NetdiskProvider = NetdiskProvider.QUARK,
     onDismiss: () -> Unit,
     onSaved: () -> Unit
 ) {
@@ -1679,8 +1694,14 @@ fun PanAccountConfigDialog(
     val scope = rememberCoroutineScope()
     val primaryFocus = remember { FocusRequester() }
 
-    var quarkCookie by remember { mutableStateOf(NetdiskPanRepository.getCookie(context, NetdiskProvider.QUARK)) }
-    var ucCookie by remember { mutableStateOf(NetdiskPanRepository.getCookie(context, NetdiskProvider.UC)) }
+    var selectedProvider by remember { mutableStateOf(initialProvider) }
+    val credMap = remember {
+        mutableStateMapOf<NetdiskProvider, String>().apply {
+            NetdiskProvider.entries.forEach { p ->
+                put(p, NetdiskPanRepository.getCookie(context, p))
+            }
+        }
+    }
     var pansouUrl by remember { mutableStateOf(NetdiskPanRepository.getPanSouBaseUrl(context)) }
     var preferTranscode by remember { mutableStateOf(NetdiskPanRepository.getPreferTranscode(context)) }
     var showRaw by remember { mutableStateOf(false) }
@@ -1693,12 +1714,13 @@ fun PanAccountConfigDialog(
         runCatching { primaryFocus.requestFocus() }
     }
 
-    // 弹窗打开期间，收到手机推送的 Cookie 自动校验 -> 校验通过自动保存生效并关闭弹窗（零遥控器点击）
+    // 弹窗打开期间，收到手机推送的任意五大网盘凭证自动切过去校验 -> 通过自动保存生效并关窗
     LaunchedEffect(Unit) {
         LanRemoteServer.commands.collect { cmd ->
             if (cmd is RemoteCommand.PushNetdiskCookie) {
                 val prov = NetdiskProvider.fromId(cmd.providerId)
-                if (prov == NetdiskProvider.QUARK) quarkCookie = cmd.cookie else ucCookie = cmd.cookie
+                selectedProvider = prov
+                credMap[prov] = cmd.cookie
                 verifying = true
                 val res = NetdiskPanRepository.verifyAccount(prov, cmd.cookie)
                 verifyInfo = res
@@ -1714,6 +1736,8 @@ fun PanAccountConfigDialog(
         }
     }
 
+    val activeCred = credMap[selectedProvider].orEmpty()
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -1721,18 +1745,18 @@ fun PanAccountConfigDialog(
         BackHandler(onBack = onDismiss)
         Column(
             modifier = Modifier
-                .widthIn(min = 320.dp, max = if (isTv) 680.dp else 440.dp)
-                .fillMaxWidth(if (isTv) 0.78f else 0.94f)
-                .heightIn(max = if (isTv) 640.dp else 720.dp)
+                .widthIn(min = 320.dp, max = if (isTv) 720.dp else 440.dp)
+                .fillMaxWidth(if (isTv) 0.80f else 0.94f)
+                .heightIn(max = if (isTv) 650.dp else 740.dp)
                 .darkroomPanel(elevated = true, borderColor = CineDeckColors.AccentAmber.copy(alpha = 0.65f))
                 .verticalScroll(rememberScrollState())
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "夸克 / UC 网盘 4K 直连账号配置",
+                text = "五大网盘 4K 直连账号配置（夸克 / UC / 阿里 / 115 / 123）",
                 color = CineDeckColors.AccentGold,
-                fontSize = 16.sp,
+                fontSize = 15.5.sp,
                 fontWeight = FontWeight.Bold
             )
 
@@ -1756,19 +1780,62 @@ fun PanAccountConfigDialog(
                 ) {
                     QrCodeImage(
                         content = "$lanRemoteUrl#pan",
-                        size = 96.dp
+                        size = 92.dp
                     )
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = "电视端免遥控器打字：手机扫码一键推 Cookie",
+                            text = "电视端免遥控器打字：手机扫码一键推送五大网盘凭证",
                             color = CineDeckColors.TextPrimary,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "同一 Wi-Fi 下手机扫左侧二维码打开 $lanRemoteUrl，把浏览器登录 pan.quark.cn 后复制的 Cookie 粘贴推送过来即可。",
+                            text = "同一 Wi-Fi 下手机扫左侧二维码打开 $lanRemoteUrl，选择网盘（夸克 / UC / 阿里云盘 / 115 / 123）粘贴凭证推送即可自动校验生效。",
                             color = CineDeckColors.TextSecondary,
                             fontSize = 11.5.sp
+                        )
+                    }
+                }
+            }
+
+            // 五大网盘切换标签条（已配置的网盘自动亮绿点）
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                items(NetdiskProvider.entries) { prov ->
+                    val sel = prov == selectedProvider
+                    val configured = credMap[prov].orEmpty().isNotBlank()
+                    val shape = RoundedCornerShape(6.dp)
+                    val clickMod = if (isTv) {
+                        Modifier.tvFocusClickable(shape = shape, focusScale = 1.04f) {
+                            selectedProvider = prov
+                            verifyInfo = null
+                        }
+                    } else {
+                        Modifier.clickable {
+                            selectedProvider = prov
+                            verifyInfo = null
+                        }
+                    }
+                    Row(
+                        modifier = clickMod
+                            .darkroomChip(selected = sel)
+                            .padding(horizontal = 11.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(if (configured) CineDeckColors.StatusHealthy else providerDotColor(prov).copy(alpha = 0.5f))
+                        )
+                        Text(
+                            text = prov.label,
+                            color = if (sel) CineDeckColors.AccentGold else CineDeckColors.TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal
                         )
                     }
                 }
@@ -1786,20 +1853,15 @@ fun PanAccountConfigDialog(
 
             if (isTv) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("夸克网盘 Cookie（登录 pan.quark.cn 获取）", color = CineDeckColors.TextMuted, fontSize = 11.5.sp)
-                    TvSharedClickToEditTextField(
-                        value = quarkCookie,
-                        onValueChange = { quarkCookie = it; verifyInfo = null },
-                        placeholder = "推荐用上方手机扫码推送，或按确认手动输入",
-                        maskText = !showRaw,
-                        visualTransformation = if (showRaw) VisualTransformation.None else PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth()
+                    Text(
+                        text = "${selectedProvider.label} ${selectedProvider.credentialName}（${selectedProvider.credentialHint}）",
+                        color = CineDeckColors.TextMuted,
+                        fontSize = 11.5.sp
                     )
-                    Text("UC 网盘 Cookie（可选，登录 drive.uc.cn 获取）", color = CineDeckColors.TextMuted, fontSize = 11.5.sp)
                     TvSharedClickToEditTextField(
-                        value = ucCookie,
-                        onValueChange = { ucCookie = it; verifyInfo = null },
-                        placeholder = "可选：UC 网盘 Cookie",
+                        value = activeCred,
+                        onValueChange = { credMap[selectedProvider] = it; verifyInfo = null },
+                        placeholder = "推荐用上方手机扫码推送，或按确认手动输入",
                         maskText = !showRaw,
                         visualTransformation = if (showRaw) VisualTransformation.None else PasswordVisualTransformation(),
                         modifier = Modifier.fillMaxWidth()
@@ -1814,9 +1876,10 @@ fun PanAccountConfigDialog(
                 }
             } else {
                 OutlinedTextField(
-                    value = quarkCookie,
-                    onValueChange = { quarkCookie = it; verifyInfo = null },
-                    label = { Text("夸克网盘 Cookie（登录 pan.quark.cn 获取）") },
+                    value = activeCred,
+                    onValueChange = { credMap[selectedProvider] = it; verifyInfo = null },
+                    label = { Text("${selectedProvider.label} ${selectedProvider.credentialName}") },
+                    placeholder = { Text(selectedProvider.credentialHint, color = CineDeckColors.TextMuted, fontSize = 12.sp) },
                     singleLine = true,
                     visualTransformation = if (showRaw) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
@@ -1832,16 +1895,6 @@ fun PanAccountConfigDialog(
                             )
                         }
                     },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = fieldColors
-                )
-
-                OutlinedTextField(
-                    value = ucCookie,
-                    onValueChange = { ucCookie = it; verifyInfo = null },
-                    label = { Text("UC 网盘 Cookie（可选，登录 drive.uc.cn 获取）") },
-                    singleLine = true,
-                    visualTransformation = if (showRaw) VisualTransformation.None else PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth(),
                     colors = fieldColors
                 )
@@ -1884,24 +1937,19 @@ fun PanAccountConfigDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PanActionBtn(if (verifying) "校验中…" else "校验夸克", isTv = isTv) {
+                    PanActionBtn(if (verifying) "校验中…" else "校验${selectedProvider.shortLabel}", isTv = isTv) {
                         if (!verifying) {
                             scope.launch {
                                 verifying = true
-                                verifyInfo = NetdiskPanRepository.verifyAccount(NetdiskProvider.QUARK, quarkCookie)
+                                verifyInfo = NetdiskPanRepository.verifyAccount(selectedProvider, activeCred)
                                 verifying = false
                             }
                         }
                     }
-                    if (ucCookie.isNotBlank()) {
-                        PanActionBtn(if (verifying) "校验中…" else "校验 UC", isTv = isTv) {
-                            if (!verifying) {
-                                scope.launch {
-                                    verifying = true
-                                    verifyInfo = NetdiskPanRepository.verifyAccount(NetdiskProvider.UC, ucCookie)
-                                    verifying = false
-                                }
-                            }
+                    if (activeCred.isNotBlank()) {
+                        PanActionBtn("清空当前", isTv = isTv) {
+                            credMap[selectedProvider] = ""
+                            verifyInfo = null
                         }
                     }
                 }
@@ -1913,8 +1961,9 @@ fun PanAccountConfigDialog(
                         isTv = isTv,
                         modifier = Modifier.focusRequester(primaryFocus)
                     ) {
-                        NetdiskPanRepository.saveCookie(context, NetdiskProvider.QUARK, quarkCookie)
-                        NetdiskPanRepository.saveCookie(context, NetdiskProvider.UC, ucCookie)
+                        NetdiskProvider.entries.forEach { p ->
+                            NetdiskPanRepository.saveCookie(context, p, credMap[p].orEmpty())
+                        }
                         NetdiskPanRepository.savePanSouBaseUrl(context, pansouUrl)
                         NetdiskPanRepository.setPreferTranscode(context, preferTranscode)
                         onSaved()

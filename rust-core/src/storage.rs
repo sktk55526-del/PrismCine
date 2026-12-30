@@ -1,5 +1,5 @@
 use crate::models::{CoreError, MovieSummary, WatchHistoryItem};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -76,93 +76,96 @@ impl Storage {
     }
 
     pub fn set_setting(&self, key: &str, value: &str) -> Result<(), CoreError> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
-        conn.execute(
-            "INSERT INTO kv_settings (key, value) VALUES (?1, ?2)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![key, value],
-        )
-        .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
+        let conn = self.conn.lock().map_err(|e| CoreError::Storage {
+            msg: format!("set_setting({key}) lock: {e}"),
+        })?;
+        let mut stmt = conn
+            .prepare_cached(
+                "INSERT INTO kv_settings (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            )
+            .map_err(|e| CoreError::Storage {
+                msg: format!("set_setting({key}) prepare: {e}"),
+            })?;
+        stmt.execute(params![key, value])
+            .map_err(|e| CoreError::Storage {
+                msg: format!("set_setting({key}) exec: {e}"),
+            })?;
         Ok(())
     }
 
     pub fn get_setting(&self, key: &str) -> Result<Option<String>, CoreError> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
+        let conn = self.conn.lock().map_err(|e| CoreError::Storage {
+            msg: format!("get_setting({key}) lock: {e}"),
+        })?;
         let mut stmt = conn
-            .prepare("SELECT value FROM kv_settings WHERE key = ?1")
-            .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
-        let mut rows = stmt
-            .query(params![key])
-            .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
-        if let Some(row) = rows
-            .next()
-            .map_err(|e| CoreError::Storage { msg: e.to_string() })?
-        {
-            let val: String = row
-                .get(0)
-                .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
-            Ok(Some(val))
-        } else {
-            Ok(None)
-        }
+            .prepare_cached("SELECT value FROM kv_settings WHERE key = ?1")
+            .map_err(|e| CoreError::Storage {
+                msg: format!("get_setting({key}) prepare: {e}"),
+            })?;
+        stmt.query_row(params![key], |row| row.get(0))
+            .optional()
+            .map_err(|e| CoreError::Storage {
+                msg: format!("get_setting({key}) query: {e}"),
+            })
     }
 
     pub fn upsert_history(&self, item: &WatchHistoryItem) -> Result<(), CoreError> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
+        let conn = self.conn.lock().map_err(|e| CoreError::Storage {
+            msg: format!("upsert_history({}) lock: {e}", item.movie_id),
+        })?;
         let pos_i64 = i64::try_from(item.position_sec).unwrap_or(i64::MAX);
         let dur_i64 = i64::try_from(item.duration_sec).unwrap_or(i64::MAX);
-        conn.execute(
-            "INSERT INTO watch_history (
-                movie_id, site_key, title, poster_url,
-                episode_index, episode_title, position_sec, duration_sec, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-             ON CONFLICT(movie_id, site_key) DO UPDATE SET
-                title = excluded.title,
-                poster_url = excluded.poster_url,
-                episode_index = excluded.episode_index,
-                episode_title = excluded.episode_title,
-                position_sec = excluded.position_sec,
-                duration_sec = excluded.duration_sec,
-                updated_at = excluded.updated_at",
-            params![
-                item.movie_id,
-                item.site_key,
-                item.title,
-                item.poster_url,
-                item.episode_index,
-                item.episode_title,
-                pos_i64,
-                dur_i64,
-                item.updated_at
-            ],
-        )
-        .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
+        let mut stmt = conn
+            .prepare_cached(
+                "INSERT INTO watch_history (
+                    movie_id, site_key, title, poster_url,
+                    episode_index, episode_title, position_sec, duration_sec, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                 ON CONFLICT(movie_id, site_key) DO UPDATE SET
+                    title = excluded.title,
+                    poster_url = excluded.poster_url,
+                    episode_index = excluded.episode_index,
+                    episode_title = excluded.episode_title,
+                    position_sec = excluded.position_sec,
+                    duration_sec = excluded.duration_sec,
+                    updated_at = excluded.updated_at",
+            )
+            .map_err(|e| CoreError::Storage {
+                msg: format!("upsert_history({}) prepare: {e}", item.movie_id),
+            })?;
+        stmt.execute(params![
+            item.movie_id,
+            item.site_key,
+            item.title,
+            item.poster_url,
+            item.episode_index,
+            item.episode_title,
+            pos_i64,
+            dur_i64,
+            item.updated_at
+        ])
+        .map_err(|e| CoreError::Storage {
+            msg: format!("upsert_history({}) exec: {e}", item.movie_id),
+        })?;
         Ok(())
     }
 
     pub fn list_history(&self, limit: u32) -> Result<Vec<WatchHistoryItem>, CoreError> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
+        let conn = self.conn.lock().map_err(|e| CoreError::Storage {
+            msg: format!("list_history lock: {e}"),
+        })?;
         let mut stmt = conn
-            .prepare(
+            .prepare_cached(
                 "SELECT movie_id, site_key, title, poster_url, episode_index,
                         episode_title, position_sec, duration_sec, updated_at
                  FROM watch_history
                  ORDER BY updated_at DESC
                  LIMIT ?1",
             )
-            .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
+            .map_err(|e| CoreError::Storage {
+                msg: format!("list_history prepare: {e}"),
+            })?;
         let rows = stmt
             .query_map(params![limit], |row| {
                 let raw_pos: i64 = row.get(6)?;
@@ -179,37 +182,50 @@ impl Storage {
                     updated_at: row.get(8)?,
                 })
             })
-            .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
+            .map_err(|e| CoreError::Storage {
+                msg: format!("list_history query: {e}"),
+            })?;
 
         let mut out = Vec::new();
         for r in rows {
-            out.push(r.map_err(|e| CoreError::Storage { msg: e.to_string() })?);
+            out.push(r.map_err(|e| CoreError::Storage {
+                msg: format!("list_history row: {e}"),
+            })?);
         }
         Ok(out)
     }
 
     pub fn toggle_favorite(&self, movie: &MovieSummary, now: i64) -> Result<bool, CoreError> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
-        let deleted = conn
-            .execute(
-                "DELETE FROM favorites WHERE movie_id = ?1 AND site_key = ?2",
-                params![movie.id, movie.site_key],
-            )
-            .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
+        let conn = self.conn.lock().map_err(|e| CoreError::Storage {
+            msg: format!("toggle_favorite({}) lock: {e}", movie.id),
+        })?;
+        let mut del_stmt = conn
+            .prepare_cached("DELETE FROM favorites WHERE movie_id = ?1 AND site_key = ?2")
+            .map_err(|e| CoreError::Storage {
+                msg: format!("toggle_favorite({}) delete prepare: {e}", movie.id),
+            })?;
+        let deleted = del_stmt
+            .execute(params![movie.id, movie.site_key])
+            .map_err(|e| CoreError::Storage {
+                msg: format!("toggle_favorite({}) delete exec: {e}", movie.id),
+            })?;
 
         if deleted > 0 {
             return Ok(false);
         }
 
-        conn.execute(
-            "INSERT INTO favorites (
-                movie_id, site_key, site_name, title, poster_url,
-                year, category, quality, remarks, added_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![
+        let mut ins_stmt = conn
+            .prepare_cached(
+                "INSERT INTO favorites (
+                    movie_id, site_key, site_name, title, poster_url,
+                    year, category, quality, remarks, added_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            )
+            .map_err(|e| CoreError::Storage {
+                msg: format!("toggle_favorite({}) insert prepare: {e}", movie.id),
+            })?;
+        ins_stmt
+            .execute(params![
                 movie.id,
                 movie.site_key,
                 movie.site_name,
@@ -220,25 +236,27 @@ impl Storage {
                 movie.quality,
                 movie.remarks,
                 now
-            ],
-        )
-        .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
+            ])
+            .map_err(|e| CoreError::Storage {
+                msg: format!("toggle_favorite({}) insert exec: {e}", movie.id),
+            })?;
         Ok(true)
     }
 
     pub fn list_favorites(&self) -> Result<Vec<MovieSummary>, CoreError> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
+        let conn = self.conn.lock().map_err(|e| CoreError::Storage {
+            msg: format!("list_favorites lock: {e}"),
+        })?;
         let mut stmt = conn
-            .prepare(
+            .prepare_cached(
                 "SELECT movie_id, site_key, site_name, title, poster_url,
                         year, category, quality, remarks
                  FROM favorites
                  ORDER BY added_at DESC",
             )
-            .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
+            .map_err(|e| CoreError::Storage {
+                msg: format!("list_favorites prepare: {e}"),
+            })?;
 
         let rows = stmt
             .query_map([], |row| {
@@ -257,12 +275,56 @@ impl Storage {
                     latency_ms: None,
                 })
             })
-            .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
+            .map_err(|e| CoreError::Storage {
+                msg: format!("list_favorites query: {e}"),
+            })?;
 
         let mut out = Vec::new();
         for r in rows {
-            out.push(r.map_err(|e| CoreError::Storage { msg: e.to_string() })?);
+            out.push(r.map_err(|e| CoreError::Storage {
+                msg: format!("list_favorites row: {e}"),
+            })?);
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn get_setting_missing_and_toggle_favorite_roundtrip() {
+        let storage = Storage::open_in_memory().expect("open in memory");
+        assert_eq!(storage.get_setting("missing_key").expect("get"), None);
+        storage
+            .set_setting("k1", "v1")
+            .expect("set setting first time");
+        storage
+            .set_setting("k1", "v2")
+            .expect("update existing setting");
+        assert_eq!(
+            storage.get_setting("k1").expect("get updated").as_deref(),
+            Some("v2")
+        );
+
+        let movie = MovieSummary {
+            id: "100".into(),
+            site_key: "main".into(),
+            site_name: "主源".into(),
+            title: "流浪地球".into(),
+            poster_url: String::new(),
+            year: "2023".into(),
+            category: "科幻".into(),
+            quality: "4K".into(),
+            remarks: String::new(),
+            description: String::new(),
+            lines: Vec::new(),
+            latency_ms: None,
+        };
+        assert!(storage.toggle_favorite(&movie, 10).expect("add fav"));
+        assert_eq!(storage.list_favorites().expect("list").len(), 1);
+        assert!(!storage.toggle_favorite(&movie, 20).expect("remove fav"));
+        assert!(storage.list_favorites().expect("list empty").is_empty());
     }
 }

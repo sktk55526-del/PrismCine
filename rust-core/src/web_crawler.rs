@@ -26,7 +26,6 @@ pub struct WebCategoryRule {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[allow(clippy::struct_excessive_bools)]
 pub struct WebCrawlRule {
     /// Site origin, e.g. `"https://example.com"`
     pub base_url: String,
@@ -200,11 +199,8 @@ async fn fetch_html(rule: &WebCrawlRule, url: &str) -> Result<String, CoreError>
     })
 }
 
-fn select_first_text(el: ElementRef<'_>, selector_str: &str, attr: &str) -> String {
-    let Ok(sel) = Selector::parse(selector_str) else {
-        return String::new();
-    };
-    let Some(node) = el.select(&sel).next() else {
+fn select_first_text_with(el: ElementRef<'_>, sel: &Selector, attr: &str) -> String {
+    let Some(node) = el.select(sel).next() else {
         return String::new();
     };
     if !attr.is_empty() {
@@ -226,11 +222,15 @@ fn select_first_text(el: ElementRef<'_>, selector_str: &str, attr: &str) -> Stri
         .to_string()
 }
 
-fn select_poster(el: ElementRef<'_>, selector_str: &str, attr: &str, base_url: &str) -> String {
+fn select_first_text(el: ElementRef<'_>, selector_str: &str, attr: &str) -> String {
     let Ok(sel) = Selector::parse(selector_str) else {
         return String::new();
     };
-    for node in el.select(&sel) {
+    select_first_text_with(el, &sel, attr)
+}
+
+fn select_poster_with(el: ElementRef<'_>, sel: &Selector, attr: &str, base_url: &str) -> String {
+    for node in el.select(sel) {
         let val = if attr.is_empty() {
             node.value()
                 .attr("data-original")
@@ -250,16 +250,23 @@ fn select_poster(el: ElementRef<'_>, selector_str: &str, attr: &str, base_url: &
     String::new()
 }
 
-fn select_href(el: ElementRef<'_>, selector_str: &str, base_url: &str) -> String {
+fn select_poster(el: ElementRef<'_>, selector_str: &str, attr: &str, base_url: &str) -> String {
+    let Ok(sel) = Selector::parse(selector_str) else {
+        return String::new();
+    };
+    select_poster_with(el, &sel, attr, base_url)
+}
+
+fn select_href_with(el: ElementRef<'_>, sel: Option<&Selector>, base_url: &str) -> String {
     if let Some(h) = el.value().attr("href") {
         if !h.trim().is_empty() {
             return resolve_url(base_url, h);
         }
     }
-    let Ok(sel) = Selector::parse(selector_str) else {
+    let Some(selector) = sel else {
         return String::new();
     };
-    for node in el.select(&sel) {
+    for node in el.select(selector) {
         if let Some(h) = node.value().attr("href") {
             let trimmed = h.trim();
             if !trimmed.is_empty() && !trimmed.starts_with("javascript:") && trimmed != "#" {
@@ -276,26 +283,33 @@ pub fn parse_movie_cards(html: &str, site: &SourceSite, rule: &WebCrawlRule) -> 
     let Ok(item_sel) = Selector::parse(&rule.item_selector) else {
         return Vec::new();
     };
+    // Pre-parse selectors once per page instead of re-parsing for every card
+    let link_sel = Selector::parse(&rule.link_selector).ok();
+    let title_sel = Selector::parse(&rule.title_selector).ok();
+    let poster_sel = Selector::parse(&rule.poster_selector).ok();
+    let remarks_sel = if rule.remarks_selector.is_empty() {
+        None
+    } else {
+        Selector::parse(&rule.remarks_selector).ok()
+    };
+
     let mut out = Vec::new();
     let mut seen = HashSet::new();
 
     for card in doc.select(&item_sel) {
-        let link = select_href(card, &rule.link_selector, &rule.base_url);
-        let title = select_first_text(card, &rule.title_selector, &rule.title_attr);
+        let link = select_href_with(card, link_sel.as_ref(), &rule.base_url);
+        let title = title_sel.as_ref().map_or_else(String::new, |s| {
+            select_first_text_with(card, s, &rule.title_attr)
+        });
         if link.is_empty() || title.is_empty() || !seen.insert(link.clone()) {
             continue;
         }
-        let poster = select_poster(
-            card,
-            &rule.poster_selector,
-            &rule.poster_attr,
-            &rule.base_url,
-        );
-        let remarks = if rule.remarks_selector.is_empty() {
-            String::new()
-        } else {
-            select_first_text(card, &rule.remarks_selector, "")
-        };
+        let poster = poster_sel.as_ref().map_or_else(String::new, |s| {
+            select_poster_with(card, s, &rule.poster_attr, &rule.base_url)
+        });
+        let remarks = remarks_sel
+            .as_ref()
+            .map_or_else(String::new, |s| select_first_text_with(card, s, ""));
         out.push(MovieSummary {
             id: link,
             site_key: site.key.clone(),
@@ -768,5 +782,26 @@ mod tests {
         r.pass_referer = false;
         let stream = extract_stream_url_from_html(html, &r).expect("should extract escaped m3u8");
         assert_eq!(stream, "https://hls.demo.example/live/01.m3u8?token=abc");
+    }
+
+    #[test]
+    fn test_resolve_url_handles_protocol_relative_and_paths() {
+        assert_eq!(
+            resolve_url("https://demo.example/sub/page", "//cdn.example/img.jpg"),
+            "https://cdn.example/img.jpg"
+        );
+        assert_eq!(
+            resolve_url("http://demo.example/sub", "//cdn.example/img.jpg"),
+            "http://cdn.example/img.jpg"
+        );
+        assert_eq!(
+            resolve_url("https://demo.example/sub/page", "/vod/1.html"),
+            "https://demo.example/vod/1.html"
+        );
+        assert_eq!(
+            resolve_url("https://demo.example/", "vod/1.html"),
+            "https://demo.example/vod/1.html"
+        );
+        assert_eq!(resolve_url("https://demo.example", "   "), "");
     }
 }

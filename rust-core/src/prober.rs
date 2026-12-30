@@ -1,11 +1,26 @@
 use crate::models::{PlayLine, SourceSite};
 use std::cmp::Ordering;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
 const MAX_CONCURRENT_PROBES: usize = 20;
+static PROBE_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+
+fn probe_client() -> Option<&'static reqwest::Client> {
+    if let Some(c) = PROBE_CLIENT.get() {
+        return Some(c);
+    }
+    let client = reqwest::Client::builder()
+        .pool_max_idle_per_host(8)
+        .tcp_keepalive(Duration::from_secs(30))
+        .user_agent("CineDeck/0.1")
+        .build()
+        .ok()?;
+    let _ = PROBE_CLIENT.set(client);
+    PROBE_CLIENT.get()
+}
 
 fn is_html_content_type(resp: &reqwest::Response) -> bool {
     resp.headers()
@@ -33,9 +48,14 @@ fn cmp_health_and_latency(
     }
 }
 
-async fn probe_url(client: &reqwest::Client, url: &str, reject_html: bool) -> (bool, Option<u32>) {
+async fn probe_url(
+    client: &reqwest::Client,
+    url: &str,
+    reject_html: bool,
+    req_timeout: Duration,
+) -> (bool, Option<u32>) {
     let start = Instant::now();
-    match client.head(url).send().await {
+    match client.head(url).timeout(req_timeout).send().await {
         Ok(resp) if resp.status().is_success() || resp.status().is_redirection() => {
             if reject_html && is_html_content_type(&resp) {
                 return (false, None);
@@ -44,7 +64,13 @@ async fn probe_url(client: &reqwest::Client, url: &str, reject_html: bool) -> (b
         }
         Ok(_) => {
             // Fallback to lightweight GET if server rejects HEAD
-            match client.get(url).header("Range", "bytes=0-1").send().await {
+            match client
+                .get(url)
+                .timeout(req_timeout)
+                .header("Range", "bytes=0-1")
+                .send()
+                .await
+            {
                 Ok(r) if r.status().is_success() || r.status().as_u16() == 206 => {
                     if reject_html && is_html_content_type(&r) {
                         return (false, None);
@@ -60,11 +86,7 @@ async fn probe_url(client: &reqwest::Client, url: &str, reject_html: bool) -> (b
 
 /// Concurrently probes all configured sites (bounded concurrency) and sorts healthy fastest sites first.
 pub async fn probe_sites(sites: Vec<SourceSite>) -> Vec<SourceSite> {
-    let Ok(client) = reqwest::Client::builder()
-        .timeout(Duration::from_secs(4))
-        .user_agent("CineDeck/0.1")
-        .build()
-    else {
+    let Some(client) = probe_client() else {
         return sites;
     };
 
@@ -79,7 +101,7 @@ pub async fn probe_sites(sites: Vec<SourceSite>) -> Vec<SourceSite> {
             };
             let target = crate::web_crawler::probe_target(&site.api_url)
                 .unwrap_or_else(|| site.api_url.clone());
-            let (ok, ms) = probe_url(&c, &target, false).await;
+            let (ok, ms) = probe_url(&c, &target, false, Duration::from_secs(4)).await;
             site.healthy = ok;
             site.latency_ms = ms;
             site
@@ -103,11 +125,7 @@ pub async fn probe_play_lines(lines: Vec<PlayLine>) -> Vec<PlayLine> {
     if lines.len() <= 1 {
         return lines;
     }
-    let Ok(client) = reqwest::Client::builder()
-        .timeout(Duration::from_millis(1500))
-        .user_agent("CineDeck/0.1")
-        .build()
-    else {
+    let Some(client) = probe_client() else {
         return lines;
     };
 
@@ -121,7 +139,8 @@ pub async fn probe_play_lines(lines: Vec<PlayLine>) -> Vec<PlayLine> {
                 return line;
             };
             if let Some(first) = line.episodes.first() {
-                let (ok, ms) = probe_url(&c, &first.stream_url, true).await;
+                let (ok, ms) =
+                    probe_url(&c, &first.stream_url, true, Duration::from_millis(1500)).await;
                 line.healthy = ok;
                 line.latency_ms = ms;
             }

@@ -320,7 +320,10 @@ async fn main() {
     if let Some(parent) = output_path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    let json = serde_json::to_string_pretty(&out).expect("serialize clean json");
+    let json = serde_json::to_string_pretty(&out).unwrap_or_else(|e| {
+        eprintln!("序列化输出 JSON 失败: {e}");
+        std::process::exit(1);
+    });
     fs::write(&output_path, json).unwrap_or_else(|e| {
         eprintln!("写入输出文件 {} 失败: {e}", output_path.display());
         std::process::exit(1);

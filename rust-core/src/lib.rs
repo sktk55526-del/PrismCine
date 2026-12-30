@@ -33,6 +33,23 @@ pub struct CineDeckEngine {
     sites: Arc<RwLock<Vec<SourceSite>>>,
 }
 
+impl CineDeckEngine {
+    fn resolve_target_site(&self, site_key: Option<&str>) -> Result<SourceSite, CoreError> {
+        let guard = self
+            .sites
+            .read()
+            .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
+        match site_key {
+            Some(k) => guard.iter().find(|s| s.key == k),
+            None => guard.iter().find(|s| s.enabled && s.healthy),
+        }
+        .cloned()
+        .ok_or_else(|| CoreError::InvalidInput {
+            msg: "No active source site configured".to_string(),
+        })
+    }
+}
+
 #[uniffi::export]
 impl CineDeckEngine {
     #[uniffi::constructor]
@@ -151,20 +168,7 @@ impl CineDeckEngine {
         &self,
         site_key: Option<String>,
     ) -> Result<Vec<CategoryItem>, CoreError> {
-        let sites = self
-            .sites
-            .read()
-            .map_err(|e| CoreError::Storage { msg: e.to_string() })?
-            .clone();
-
-        let target = match site_key {
-            Some(k) => sites.into_iter().find(|s| s.key == k),
-            None => sites.into_iter().find(|s| s.enabled && s.healthy),
-        }
-        .ok_or_else(|| CoreError::InvalidInput {
-            msg: "No active source site configured".to_string(),
-        })?;
-
+        let target = self.resolve_target_site(site_key.as_deref())?;
         self.rt.block_on(provider::fetch_categories(&target))
     }
 
@@ -175,20 +179,7 @@ impl CineDeckEngine {
         category_id: Option<String>,
         page: u32,
     ) -> Result<Vec<MovieSummary>, CoreError> {
-        let sites = self
-            .sites
-            .read()
-            .map_err(|e| CoreError::Storage { msg: e.to_string() })?
-            .clone();
-
-        let target = match site_key {
-            Some(k) => sites.into_iter().find(|s| s.key == k),
-            None => sites.into_iter().find(|s| s.enabled && s.healthy),
-        }
-        .ok_or_else(|| CoreError::InvalidInput {
-            msg: "No active source site configured".to_string(),
-        })?;
-
+        let target = self.resolve_target_site(site_key.as_deref())?;
         self.rt.block_on(provider::fetch_latest(
             &target,
             category_id.as_deref(),

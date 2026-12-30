@@ -1,6 +1,25 @@
 use crate::models::{CoreError, SourceSite};
 use serde::Deserialize;
+use std::sync::OnceLock;
 use std::time::Duration;
+
+static SUB_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+
+fn subscription_client() -> Result<&'static reqwest::Client, CoreError> {
+    if let Some(c) = SUB_CLIENT.get() {
+        return Ok(c);
+    }
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(12))
+        .pool_max_idle_per_host(4)
+        .user_agent("okhttp/4.12.0")
+        .build()
+        .map_err(|e| CoreError::Network { msg: e.to_string() })?;
+    let _ = SUB_CLIENT.set(client);
+    SUB_CLIENT.get().ok_or_else(|| CoreError::Network {
+        msg: "Subscription HTTP client initialization failed".to_string(),
+    })
+}
 
 #[derive(Debug, Deserialize)]
 struct TvBoxMultiRepo {
@@ -187,7 +206,7 @@ fn extract_sites_resilient(cleaned: &str) -> Vec<SourceSite> {
     let mut in_str = false;
     let mut esc = false;
     let mut obj_start: Option<usize> = None;
-    let mut depth = 0i32;
+    let mut depth = 0usize;
 
     while i < bytes.len() {
         let b = bytes[i];
@@ -211,13 +230,17 @@ fn extract_sites_resilient(cleaned: &str) -> Vec<SourceSite> {
                 depth += 1;
             }
             b'}' => {
-                depth -= 1;
                 if depth == 0 {
-                    if let Some(start) = obj_start.take() {
-                        if let Ok(slice) = std::str::from_utf8(&bytes[start..=i]) {
-                            if let Ok(val) = serde_json::from_str::<serde_json::Value>(slice) {
-                                if let Some(site) = parse_site_value(&val, sites.len()) {
-                                    sites.push(site);
+                    obj_start = None;
+                } else {
+                    depth -= 1;
+                    if depth == 0 {
+                        if let Some(start) = obj_start.take() {
+                            if let Ok(slice) = std::str::from_utf8(&bytes[start..=i]) {
+                                if let Ok(val) = serde_json::from_str::<serde_json::Value>(slice) {
+                                    if let Some(site) = parse_site_value(&val, sites.len()) {
+                                        sites.push(site);
+                                    }
                                 }
                             }
                         }
@@ -320,11 +343,7 @@ pub async fn fetch_subscription(url: &str) -> Result<Vec<SourceSite>, CoreError>
             msg: "Subscription URL must start with http:// or https://".to_string(),
         });
     }
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(12))
-        .user_agent("okhttp/4.12.0")
-        .build()
-        .map_err(|e| CoreError::Network { msg: e.to_string() })?;
+    let client = subscription_client()?;
 
     let body = client
         .get(url)
@@ -367,4 +386,23 @@ pub async fn fetch_subscription(url: &str) -> Result<Vec<SourceSite>, CoreError>
         msg: "未在该 TVBox 订阅中找到兼容的 HTTP 影视接口站点（部分纯 JAR 爬虫源暂不支持）"
             .to_string(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_sites_resilient_survives_stray_closing_brace() {
+        let broken = r#"{
+            "sites": [
+                },
+                {"key": "ok_after_stray", "name": "劫后余生站", "type": 1, "api": "https://ok.example/api.php/provide/vod/"}
+            ],
+            "junk": unquoted_broken
+        }"#;
+        let sites = parse_subscription_json(broken).expect("resilient fallback");
+        assert_eq!(sites.len(), 1);
+        assert_eq!(sites[0].key, "ok_after_stray");
+    }
 }

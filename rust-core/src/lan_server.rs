@@ -2,9 +2,11 @@ use crate::models::CoreError;
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Semaphore;
 use tokio::time::{timeout, Duration};
 
 const MAX_REQUEST_BYTES: usize = 16_384;
+const MAX_CONCURRENT_CONNS: usize = 16;
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
 
 const PUSH_PAGE_HTML: &str = r#"<!DOCTYPE html>
@@ -48,22 +50,29 @@ const PUSH_PAGE_HTML: &str = r#"<!DOCTYPE html>
 </body>
 </html>"#;
 
+enum ReadRequestOutcome {
+    Ok(String),
+    Oversized,
+    ClosedOrTimeout,
+}
+
 /// Reads a bounded HTTP/1.1 request (headers + full `Content-Length` body) within `READ_TIMEOUT`,
-/// preventing split-packet POST truncation and slow-client task leaks.
-async fn read_http_request(stream: &mut TcpStream) -> Option<String> {
+/// rejecting oversized requests (`> MAX_REQUEST_BYTES`) and preventing split-packet truncation.
+async fn read_http_request(stream: &mut TcpStream) -> ReadRequestOutcome {
     let mut buf = Vec::with_capacity(2048);
     let mut chunk = [0u8; 2048];
+    let mut oversized = false;
     let read_res = timeout(READ_TIMEOUT, async {
         loop {
             let n = stream.read(&mut chunk).await?;
             if n == 0 {
                 break;
             }
-            let remaining = MAX_REQUEST_BYTES.saturating_sub(buf.len());
-            buf.extend_from_slice(&chunk[..n.min(remaining)]);
-            if buf.len() >= MAX_REQUEST_BYTES {
+            if buf.len().saturating_add(n) > MAX_REQUEST_BYTES {
+                oversized = true;
                 break;
             }
+            buf.extend_from_slice(&chunk[..n]);
             if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
                 let headers = String::from_utf8_lossy(&buf[..pos]);
                 let content_length = headers
@@ -77,6 +86,10 @@ async fn read_http_request(stream: &mut TcpStream) -> Option<String> {
                         }
                     })
                     .unwrap_or(0);
+                if pos + 4 + content_length > MAX_REQUEST_BYTES {
+                    oversized = true;
+                    break;
+                }
                 if buf.len() >= pos + 4 + content_length {
                     break;
                 }
@@ -86,10 +99,13 @@ async fn read_http_request(stream: &mut TcpStream) -> Option<String> {
     })
     .await;
 
-    if read_res.is_err() || buf.is_empty() {
-        return None;
+    if oversized {
+        return ReadRequestOutcome::Oversized;
     }
-    Some(String::from_utf8_lossy(&buf).into_owned())
+    if read_res.is_err() || buf.is_empty() {
+        return ReadRequestOutcome::ClosedOrTimeout;
+    }
+    ReadRequestOutcome::Ok(String::from_utf8_lossy(&buf).into_owned())
 }
 
 /// Starts a lightweight LAN HTTP server so phones can scan the TV QR code and push a subscription URL.
@@ -109,21 +125,39 @@ where
         })?
         .port();
 
+    let conn_sem = Arc::new(Semaphore::new(MAX_CONCURRENT_CONNS));
     tokio::spawn(async move {
         loop {
             let Ok((mut stream, _)) = listener.accept().await else {
                 continue;
             };
+            let Ok(permit) = conn_sem.clone().try_acquire_owned() else {
+                let _ = stream
+                    .write_all(b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 4\r\n\r\nBusy")
+                    .await;
+                continue;
+            };
             let cb = on_push.clone();
             tokio::spawn(async move {
-                let Some(req) = read_http_request(&mut stream).await else {
-                    return;
+                let _permit = permit;
+                let req = match read_http_request(&mut stream).await {
+                    ReadRequestOutcome::Ok(req) => req,
+                    ReadRequestOutcome::Oversized => {
+                        let _ = stream
+                            .write_all(b"HTTP/1.1 413 Payload Too Large\r\nConnection: close\r\nContent-Length: 9\r\n\r\nToo Large")
+                            .await;
+                        let _ = stream.shutdown().await;
+                        return;
+                    }
+                    ReadRequestOutcome::ClosedOrTimeout => return,
                 };
                 if req.starts_with("POST /push") {
                     if let Some((_, body)) = req.split_once("\r\n\r\n") {
                         let pushed_url = body.trim().to_string();
                         if pushed_url.starts_with("http://") || pushed_url.starts_with("https://") {
-                            cb(pushed_url);
+                            let cb_blocking = cb.clone();
+                            let _ =
+                                tokio::task::spawn_blocking(move || cb_blocking(pushed_url)).await;
                             let resp = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nOK";
                             let _ = stream.write_all(resp.as_bytes()).await;
                             return;
@@ -211,5 +245,27 @@ mod tests {
         s3.read_to_string(&mut resp3).await.expect("read resp3");
         assert!(resp3.starts_with("HTTP/1.1 200 OK"));
         assert!(resp3.contains("PrismCine 电视扫码推源"));
+
+        // 4) Reject oversized >16KB payload with 413 without invoking callback
+        let huge = format!(
+            "https://example.com/{}",
+            "a".repeat(MAX_REQUEST_BYTES + 128)
+        );
+        let huge_req = format!(
+            "POST /push HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: {}\r\n\r\n{huge}",
+            huge.len()
+        );
+        let mut s4 = TcpStream::connect(("127.0.0.1", port))
+            .await
+            .expect("connect4");
+        let _ = s4.write_all(huge_req.as_bytes()).await;
+        let mut resp4_buf = [0u8; 256];
+        let n4 = s4.read(&mut resp4_buf).await.expect("read resp4");
+        let resp4 = String::from_utf8_lossy(&resp4_buf[..n4]);
+        assert!(
+            resp4.starts_with("HTTP/1.1 413 Payload Too Large"),
+            "resp4={resp4}"
+        );
+        assert_eq!(received.lock().expect("lock").len(), 1);
     }
 }

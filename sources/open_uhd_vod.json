@@ -3,8 +3,8 @@
   "msg": "PrismCine Open-Source 2K/4K Catalog",
   "page": 1,
   "pagecount": 1,
-  "limit": 40,
-  "total": 40,
+  "limit": 42,
+  "total": 42,
   "class": [
     {
       "type_id": 1,
@@ -53,19 +53,6 @@
       "vod_content": "Shot on RED Epic at 4K Resolution by Mitch Martinez ( mitchmartinez.com ) Click the \"download\" link to download the original 4K file. Enjoy! *By downloading this stock footage clip, you agree to the Terms of Use. See the links below for info and documentation.",
       "vod_play_from": "Archive 4K MP4",
       "vod_play_url": "4K原画$https://archive.org/download/Moon362m22s4KRes/Nature%201%20-%2025s%20-%204k%20res.mp4"
-    },
-    {
-      "vod_id": "pt_makertube_net_7fe8bcf8-534",
-      "type_id": 3,
-      "type_name": "科技与纪录片",
-      "vod_name": "constrained tidalcycles experiments",
-      "vod_pic": "",
-      "vod_year": "2026",
-      "vod_area": "PeerTube (makertube.net)",
-      "vod_remarks": "4K · 2214p",
-      "vod_content": "[Attribution - Non Commercial - No Derivatives] Experiments using TidalCycles, 5 curated samples, and a specific list of allowed keywords (including some custom functions). This is one part of a broader project, the other half being a mechatronic orchestra. Th",
-      "vod_play_from": "HLS 2214p$$$MP4 2214p",
-      "vod_play_url": "4K原画$https://media.makertube.net/streaming-playlists/hls/7fe8bcf8-5347-4e24-8a9a-2ae03a889637/c96cb275-cb61-47ea-af94-17cdac0fb966-master.m3u8$$$4K原画$https://media.makertube.net/streaming-playlists/hls/7fe8bcf8-5347-4e24-8a9a-2ae03a889637/5d3bd6fa-e23d-4da8-b79c-18f1eb639a7f-2214-fragmented.mp4"
     },
     {
       "vod_id": "nasa_jsc2022m000172_Earth_in_",
@@ -133,6 +120,45 @@
       "vod_play_url": "4K原画$https://devstreaming-cdn.apple.com/videos/streaming/examples/adv_dv_atmos/main.m3u8"
     },
     {
+      "vod_id": "pt_makertube_net_68aad25e-79c",
+      "type_id": 3,
+      "type_name": "科技与纪录片",
+      "vod_name": "Forget Discord, I'm hosting my own AIM",
+      "vod_pic": "",
+      "vod_year": "2026",
+      "vod_area": "PeerTube (makertube.net)",
+      "vod_remarks": "4K · 2160p",
+      "vod_content": "[Attribution - Non Commercial - Share Alike] I think protocols are better than platforms. Links to follow along at home: - Open OSCAR Server on GitHub: https://github.com/mk6i/open-oscar-server - OSCAR Protocol definition (via Archive.org): https://web.archive",
+      "vod_play_from": "HLS 2160p$$$MP4 2160p",
+      "vod_play_url": "4K原画$https://media.makertube.net/streaming-playlists/hls/68aad25e-79c9-48ec-8829-80351f59ccee/0dd0c4cb-f412-4461-a9bb-f6b88c90983f-master.m3u8$$$4K原画$https://media.makertube.net/streaming-playlists/hls/68aad25e-79c9-48ec-8829-80351f59ccee/986b173b-415b-4fbf-b64b-1bc32242022c-2160-fragmented.mp4"
+    },
+    {
+      "vod_id": "pt_makertube_net_c0a25429-d72",
+      "type_id": 3,
+      "type_name": "科技与纪录片",
+      "vod_name": "Jolla Phone 2 & Sailfish OS: A Real Third Option",
+      "vod_pic": "",
+      "vod_year": "2026",
+      "vod_area": "PeerTube (makertube.net)",
+      "vod_remarks": "4K · 2160p",
+      "vod_content": "[All Rights Reserved] After a couple weeks of daily-driving Sailfish OS on the new Jolla Phone 2 (2026), here's my take on the European, privacy-first alternative to the Android and iOS duopoly. Design, hardware, cameras, and what makes Sailfish OS special, pl",
+      "vod_play_from": "HLS 2160p$$$MP4 2160p",
+      "vod_play_url": "4K原画$https://media.makertube.net/streaming-playlists/hls/c0a25429-d72a-457a-9dce-2fa534ebc65b/22e510d3-6f90-4646-8759-8ebb42c0110e-master.m3u8$$$4K原画$https://media.makertube.net/streaming-playlists/hls/c0a25429-d72a-457a-9dce-2fa534ebc65b/53c944e2-ccd5-491c-b4c0-574b1235b90b-2160-fragmented.mp4"
+    },
+    {
+      "vod_id": "pt_makertube_net_61b9de5e-a18",
+      "type_id": 3,
+      "type_name": "科技与纪录片",
+      "vod_name": "Most podcasting platforms suck, so I host my own.",
+      "vod_pic": "",
+      "vod_year": "2026",
+      "vod_area": "PeerTube (makertube.net)",
+      "vod_remarks": "4K · 2160p",
+      "vod_content": "[Attribution - Non Commercial - Share Alike] ...always has been. Want to help me make more unsponsored videos like this? - Patreon: https://patreon.com/VeronicaExplains - Ko-Fi: https://ko-fi.com/VeronicaExplains - Liberapay: https://liberapay.com/VeronicaExpl",
+      "vod_play_from": "HLS 2160p$$$MP4 2160p",
+      "vod_play_url": "4K原画$https://media.makertube.net/streaming-playlists/hls/61b9de5e-a18b-4efc-a4df-0de21d568e2f/c8e03f89-f94c-48a1-89c9-64a545c0e595-master.m3u8$$$4K原画$https://media.makertube.net/streaming-playlists/hls/61b9de5e-a18b-4efc-a4df-0de21d568e2f/01185549-899b-42d0-a51e-bfe5df42da7a-2160-fragmented.mp4"
+    },
+    {
       "vod_id": "pt_makertube_net_17a5b508-26a",
       "type_id": 3,
       "type_name": "科技与纪录片",
@@ -144,6 +170,19 @@
       "vod_content": "[Attribution - Share Alike]",
       "vod_play_from": "HLS 2160p$$$MP4 2160p",
       "vod_play_url": "4K原画$https://peertube-org.s3.de.io.cloud.ovh.net/streaming-playlists/hls/17a5b508-26a7-410c-a11d-1c94dd7b0669/cfc5990b-0d13-4406-8613-632ca6e36df8-master.m3u8$$$4K原画$https://peertube-org.s3.de.io.cloud.ovh.net/streaming-playlists/hls/17a5b508-26a7-410c-a11d-1c94dd7b0669/a97d57f1-6460-461f-8e57-0829c6e18e9d-2160-fragmented.mp4"
+    },
+    {
+      "vod_id": "pt_makertube_net_24ba6c3a-d24",
+      "type_id": 3,
+      "type_name": "科技与纪录片",
+      "vod_name": "Privacy: For Sale",
+      "vod_pic": "",
+      "vod_year": "2026",
+      "vod_area": "PeerTube (makertube.net)",
+      "vod_remarks": "4K · 2160p",
+      "vod_content": "[All Rights Reserved] Just a quick reminder that none of the links below are affiliate links. I am not financially incentivized by any companies. Did you like the video? Consider supporting the channel over on Patreon for just $1/month! https://www.patreon.com",
+      "vod_play_from": "HLS 2160p$$$MP4 2160p",
+      "vod_play_url": "4K原画$https://media.makertube.net/streaming-playlists/hls/24ba6c3a-d241-490d-978b-193bacd977b6/d9127b8f-5d99-4c74-a016-765d1d5f6b53-master.m3u8$$$4K原画$https://media.makertube.net/streaming-playlists/hls/24ba6c3a-d241-490d-978b-193bacd977b6/b441ff07-8513-41b1-88b6-2f02ba0730b8-2160-fragmented.mp4"
     },
     {
       "vod_id": "pt_makertube_net_42a757f7-f93",
@@ -170,6 +209,19 @@
       "vod_content": "[Unknown]",
       "vod_play_from": "HLS 2160p$$$MP4 2160p",
       "vod_play_url": "4K原画$https://cdn.octos3.fr/peertube-fap/streaming-playlists/hls/f6906a63-bf6d-4d44-a5f5-56fe25cc9915/ef55e532-45c0-462f-83ae-2ad2a0023b4a-master.m3u8$$$4K原画$https://cdn.octos3.fr/peertube-fap/streaming-playlists/hls/f6906a63-bf6d-4d44-a5f5-56fe25cc9915/55b97e38-5f78-40ad-b92d-a912dd805511-2160-fragmented.mp4"
+    },
+    {
+      "vod_id": "pt_makertube_net_cb6fa58d-498",
+      "type_id": 3,
+      "type_name": "科技与纪录片",
+      "vod_name": "Tschüss, USA: Europäische Alternativen",
+      "vod_pic": "",
+      "vod_year": "2025",
+      "vod_area": "PeerTube (makertube.net)",
+      "vod_remarks": "4K · 2160p",
+      "vod_content": "[Attribution - No Derivatives] === Anzeige / Sponsorenhinweis === Sichere dir 4 EXTRA-Monate auf ein 2-Jahresabo über https://nordvpn.com/ct3003. Teste NordVPN jetzt risikofrei mit der 30 Tage Geld-Zurück-Garantie. === Sponsorenhinweis Ende === ► Wie sich dies",
+      "vod_play_from": "HLS 2160p$$$MP4 2160p",
+      "vod_play_url": "4K原画$https://media.makertube.net/streaming-playlists/hls/cb6fa58d-4981-4a4b-9a28-8af37d40f271/fb28f12d-c3c0-4630-b974-cca6afcac84c-master.m3u8$$$4K原画$https://media.makertube.net/streaming-playlists/hls/cb6fa58d-4981-4a4b-9a28-8af37d40f271/cc579609-4c8b-4137-b0d3-d29c90bb561f-2160-fragmented.mp4"
     },
     {
       "vod_id": "pt_makertube_net_9c9e5f7d-32c",
@@ -445,32 +497,6 @@
       "vod_play_url": "2K原画$https://media.tube.tchncs.de/streaming-playlists/hls/87115a6d-b024-49cc-ab5f-9a435383e2db/aa4941f9-8281-4ef8-a0cd-0f1dd062edc7-master.m3u8$$$2K原画$https://media.tube.tchncs.de/videos/87115a6d-b024-49cc-ab5f-9a435383e2db-1920.mp4"
     },
     {
-      "vod_id": "pt_makertube_net_2f61852a-b88",
-      "type_id": 3,
-      "type_name": "科技与纪录片",
-      "vod_name": "Speedpaint Video of Coreyartus Imagery's \"Killdeer Creek\"",
-      "vod_pic": "",
-      "vod_year": "2026",
-      "vod_area": "PeerTube (makertube.net)",
-      "vod_remarks": "2K · 1668p",
-      "vod_content": "[Attribution - Non Commercial - Share Alike] This video is a speed paint compilation of Coreyartus Imagery's “Killdeer\", used for greeting cards and stationery created using this image. You can sign up for Coreyartus Imagery's bi-weekly newsletter here: https:",
-      "vod_play_from": "HLS 1668p$$$MP4 1668p",
-      "vod_play_url": "2K原画$https://media.makertube.net/streaming-playlists/hls/2f61852a-b88c-4ad1-943c-743e700ecebd/c6e2c399-0afc-418a-a380-14f8c9c711da-master.m3u8$$$2K原画$https://media.makertube.net/streaming-playlists/hls/2f61852a-b88c-4ad1-943c-743e700ecebd/8ddf1eb7-4b8a-4abe-8c10-e264997e6450-1668-fragmented.mp4"
-    },
-    {
-      "vod_id": "pt_makertube_net_e72fe180-3c2",
-      "type_id": 3,
-      "type_name": "科技与纪录片",
-      "vod_name": "Speedpaint Video of Coreyartus Imagery's \"Killdeer\"",
-      "vod_pic": "",
-      "vod_year": "2026",
-      "vod_area": "PeerTube (makertube.net)",
-      "vod_remarks": "2K · 1668p",
-      "vod_content": "[Attribution - Non Commercial - Share Alike] This video is a speed paint compilation of Coreyartus Imagery's “Killdeer\", used for greeting cards and stationery created using this image. You can sign up for Coreyartus Imagery's bi-weekly newsletter here: https:",
-      "vod_play_from": "HLS 1668p$$$MP4 1668p",
-      "vod_play_url": "2K原画$https://media.makertube.net/streaming-playlists/hls/e72fe180-3c2f-4cc7-b313-d7349d14151f/c1c73595-ef85-43b7-960d-f4ea3dd32020-master.m3u8$$$2K原画$https://media.makertube.net/streaming-playlists/hls/e72fe180-3c2f-4cc7-b313-d7349d14151f/49c6d655-cb99-4579-9c35-83fdd1fb464d-1668-fragmented.mp4"
-    },
-    {
       "vod_id": "pt_video_blender_org_04da454b-989",
       "type_id": 1,
       "type_name": "开源动画电影",
@@ -523,13 +549,13 @@
       "vod_play_url": "2K原画$https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8"
     },
     {
-      "vod_id": "pt_makertube_net_56545229-ad4",
-      "type_id": 3,
-      "type_name": "科技与纪录片",
+      "vod_id": "pt_spectra_video_56545229-ad4",
+      "type_id": 4,
+      "type_name": "开源创作者",
       "vod_name": "Instgram(2K_60FPS)",
-      "vod_pic": "https://makertube.net/lazy-static/thumbnails/33c7626e-9ad8-4750-b457-32239161286b.jpg",
+      "vod_pic": "https://spectra.video/lazy-static/thumbnails/ca1b4d3f-7e69-459a-b9fc-2a47f97aa513.jpg",
       "vod_year": "2025",
-      "vod_area": "PeerTube (makertube.net)",
+      "vod_area": "PeerTube (spectra.video)",
       "vod_remarks": "2K · 1440p",
       "vod_content": "[Unknown]",
       "vod_play_from": "HLS 1440p$$$MP4 1440p",
